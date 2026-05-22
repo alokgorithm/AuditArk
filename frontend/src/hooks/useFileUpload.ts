@@ -10,6 +10,8 @@ export type ReceiptFile = {
   hash: string;
 };
 
+const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/jpg', 'image/webp', 'image/bmp'];
+
 export const useFileUpload = () => {
   const [files, setFiles] = useState<ReceiptFile[]>([]);
   const [activeIndex, setActiveIndex] = useState<number>(0);
@@ -20,8 +22,6 @@ export const useFileUpload = () => {
     invalid: 0
   });
   const [feedback, setFeedback] = useState<string[]>([]);
-
-  const allowedTypes = ['image/jpeg', 'image/png', 'image/jpg', 'image/webp', 'image/bmp'];
 
   const addFiles = useCallback((fileList: FileList | File[]) => {
     const newFilesArray = Array.from(fileList);
@@ -40,7 +40,7 @@ export const useFileUpload = () => {
 
       for (const file of newFilesArray) {
         const hash = file.name + "_" + file.size;
-        const isValid = allowedTypes.includes(file.type);
+        const isValid = ALLOWED_TYPES.includes(file.type);
         const isDuplicate = existingHashes.has(hash);
 
         if (!isValid) {
@@ -93,7 +93,7 @@ export const useFileUpload = () => {
       invalid: prev.invalid + invalidCount
     }));
 
-  }, [allowedTypes]);
+  }, []);
 
   const markFilesApproved = useCallback((ids: string[]) => {
     if (ids.length === 0) return;

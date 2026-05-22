@@ -28,7 +28,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_vendor_normalized ON vendors(normalized_na
 
 CREATE TABLE IF NOT EXISTS receipts (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    batch_id        INTEGER NOT NULL REFERENCES batches(id),
+    batch_id        INTEGER REFERENCES batches(id) ON DELETE SET NULL,
     vendor          TEXT,
     normalized_vendor TEXT,
     date            TEXT,            -- ISO format YYYY-MM-DD
@@ -45,6 +45,15 @@ CREATE TABLE IF NOT EXISTS receipts (
     image_path      TEXT,
     image_hash      TEXT,            -- SHA256 hash for duplicate detection
     status          TEXT DEFAULT 'extracted', -- pending, processing, extracted, reviewed, locked
+    gstin           TEXT,
+    pan             TEXT,
+    currency        TEXT,
+    payment_method  TEXT,
+    due_date        TEXT,
+    discount        REAL,
+    po_number       TEXT,
+    place_of_supply TEXT,
+    extra_fields    TEXT,            -- JSON blob for rarely-used fields
     created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -80,8 +89,24 @@ CREATE TABLE IF NOT EXISTS staging_receipts (
     remarks         TEXT,
     status          TEXT DEFAULT 'pending',
     image_path      TEXT,
+    gstin           TEXT,
+    pan             TEXT,
+    currency        TEXT,
+    payment_method  TEXT,
+    due_date        TEXT,
+    discount        REAL,
+    po_number       TEXT,
+    place_of_supply TEXT,
+    extra_fields    TEXT,
+    confidence      REAL,
     created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_staging_batch ON staging_receipts(batch_id);
+
+CREATE TABLE IF NOT EXISTS user_settings (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);

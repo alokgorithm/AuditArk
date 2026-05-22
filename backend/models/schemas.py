@@ -17,6 +17,7 @@ class BatchResponse(BaseModel):
     name: str
     source_folder: Optional[str]
     receipt_count: int
+    staging_count: int = 0
     created_at: str
 
 
@@ -51,11 +52,32 @@ class ReceiptUpdate(BaseModel):
     account_no: Optional[str] = None
     ifsc: Optional[str] = None
     remarks: Optional[str] = None
+    gstin: Optional[str] = None
+    pan: Optional[str] = None
+    currency: Optional[str] = None
+    payment_method: Optional[str] = None
+    due_date: Optional[str] = None
+    discount: Optional[float] = None
+    po_number: Optional[str] = None
+    place_of_supply: Optional[str] = None
+    extra_fields: Optional[str] = None
+    # Dynamic extra fields
+    amount_paid: Optional[float] = None
+    amount_remaining: Optional[float] = None
+    shipping_amount: Optional[float] = None
+    order_number: Optional[str] = None
+    waybill_number: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    customer_name: Optional[str] = None
+    billing_address: Optional[str] = None
+    shipping_address: Optional[str] = None
+    items_count: Optional[int] = None
 
 
 class ReceiptResponse(BaseModel):
     id: int
-    batch_id: int
+    batch_id: Optional[int] = None
     vendor: Optional[str]
     normalized_vendor: Optional[str]
     date: Optional[str]
@@ -72,6 +94,27 @@ class ReceiptResponse(BaseModel):
     image_path: Optional[str]
     image_hash: Optional[str] = None
     status: Optional[str] = "extracted"
+    gstin: Optional[str] = None
+    pan: Optional[str] = None
+    currency: Optional[str] = None
+    payment_method: Optional[str] = None
+    due_date: Optional[str] = None
+    discount: Optional[float] = None
+    po_number: Optional[str] = None
+    place_of_supply: Optional[str] = None
+    extra_fields: Optional[str] = None
+    # Dynamic extra fields
+    amount_paid: Optional[float] = None
+    amount_remaining: Optional[float] = None
+    shipping_amount: Optional[float] = None
+    order_number: Optional[str] = None
+    waybill_number: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    customer_name: Optional[str] = None
+    billing_address: Optional[str] = None
+    shipping_address: Optional[str] = None
+    items_count: Optional[int] = None
     created_at: str
     updated_at: str
 

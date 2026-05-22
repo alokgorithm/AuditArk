@@ -55,3 +55,18 @@ export const useUploadFiles = () => {
     },
   });
 };
+
+export const useDeleteBatch = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (batchId: number) => {
+      const { data } = await apiClient.delete(`/api/batches/${batchId}`);
+      return data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['batches'] });
+      queryClient.invalidateQueries({ queryKey: ['receipts'] });
+    },
+  });
+};
+

@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, FileText, Hash, ImageOff, ZoomIn, ZoomOut, RotateCcw, Loader2, Save } from 'lucide-react';
 import type { ReceiptFile } from '../hooks/useFileUpload';
 import type { ReceiptData } from './PushBatchButton';
 import { useCreateVendor, useVendors } from '../hooks/useVendors';
 import { useToast } from '../hooks/useToast';
+import { useFieldConfig } from '../hooks/useSettings';
+import AccuracyPill from './AccuracyPill';
 
 const EMPTY_RECEIPT_DATA: ReceiptData = {
   vendor: '',
@@ -16,30 +18,61 @@ const EMPTY_RECEIPT_DATA: ReceiptData = {
   account_no: '',
   ifsc: '',
   remarks: '',
+  gstin: '',
+  pan: '',
+  currency: '',
+  payment_method: '',
+  due_date: '',
+  discount: '0.00',
+  po_number: '',
+  place_of_supply: '',
+  confidence: null,
+  amount_paid: '',
+  amount_remaining: '',
+  shipping_amount: '',
+  order_number: '',
+  waybill_number: '',
+  phone: '',
+  email: '',
+  customer_name: '',
+  billing_address: '',
+  shipping_address: '',
+  items_count: '',
 };
 
-const FIELD_GROUPS: Array<Array<keyof ReceiptData>> = [
-  ['vendor', 'date'],
-  ['invoice_no', 'hostel_no'],
-  ['amount', 'tax'],
-  ['total', 'account_no'],
-  ['ifsc', 'remarks'],
-];
-
-const FIELD_LABELS: Record<keyof ReceiptData, string> = {
+const FIELD_LABELS: Partial<Record<keyof ReceiptData, string>> = {
   vendor: 'Vendor',
   date: 'Date',
   invoice_no: 'Invoice No',
-  amount: 'Amount',
+  amount: 'Sub Total',
   tax: 'Tax',
-  total: 'Total',
+  total: 'Grand Total',
   hostel_no: 'Hostel No',
   account_no: 'Account No',
   ifsc: 'IFSC',
   remarks: 'Remarks',
+  gstin: 'GSTIN',
+  pan: 'PAN',
+  currency: 'Currency',
+  payment_method: 'Payment Method',
+  due_date: 'Due Date',
+  discount: 'Discount',
+  po_number: 'PO Number',
+  place_of_supply: 'Place of Supply',
+  amount_paid: 'Amount Paid',
+  amount_remaining: 'Amount Remaining',
+  shipping_amount: 'Shipping Amount',
+  order_number: 'Order Number',
+  waybill_number: 'Waybill Number',
+  phone: 'Phone',
+  email: 'Email',
+  customer_name: 'Customer Name',
+  billing_address: 'Billing Address',
+  shipping_address: 'Shipping Address',
+  items_count: 'Items Count',
 };
 
-const FIELD_PLACEHOLDERS: Record<keyof ReceiptData, string> = {
+const FIELD_PLACEHOLDERS: Partial<Record<keyof ReceiptData, string>> = {
   vendor: 'Enter vendor name',
   date: 'Select receipt date',
   invoice_no: 'Enter invoice number',
@@ -50,6 +83,25 @@ const FIELD_PLACEHOLDERS: Record<keyof ReceiptData, string> = {
   account_no: 'Enter account number',
   ifsc: 'Enter IFSC code',
   remarks: 'Add notes for review',
+  gstin: 'Enter GSTIN',
+  pan: 'Enter PAN',
+  currency: 'Enter Currency (e.g. INR, USD)',
+  payment_method: 'Enter Payment Method',
+  due_date: 'Select due date',
+  discount: '0.00',
+  po_number: 'Enter PO number',
+  place_of_supply: 'Enter Place of Supply',
+  amount_paid: '0.00',
+  amount_remaining: '0.00',
+  shipping_amount: '0.00',
+  order_number: 'Enter order number',
+  waybill_number: 'Enter waybill number',
+  phone: 'Enter phone number',
+  email: 'Enter email address',
+  customer_name: 'Enter customer name',
+  billing_address: 'Enter billing address',
+  shipping_address: 'Enter shipping address',
+  items_count: '0',
 };
 
 type ReceiptPreviewEditorProps = {
@@ -77,6 +129,80 @@ const ReceiptPreviewEditor = ({ files, activeIndex, setActiveIndex, receiptDataM
   const { data: vendors = [] } = useVendors();
   const createVendor = useCreateVendor();
   const { addToast } = useToast();
+  const { data: fieldConfig } = useFieldConfig();
+
+  const activeFields = useMemo(() => {
+    const defaultFields: Array<keyof ReceiptData> = [
+      'vendor', 'date', 'invoice_no', 'hostel_no',
+      'amount', 'tax', 'total', 'account_no', 'ifsc', 'remarks'
+    ];
+
+    if (!fieldConfig?.active_fields) {
+      return defaultFields;
+    }
+
+    // Map active_fields (OCR configurations) to local ReceiptData form keys
+    const nameToKeyMap: Record<string, keyof ReceiptData> = {
+      vendor_name: 'vendor',
+      invoice_number: 'invoice_no',
+      date: 'date',
+      due_date: 'due_date',
+      grand_total: 'total',
+      sub_total: 'amount',
+      total_tax: 'tax',
+      discount: 'discount',
+      gstin: 'gstin',
+      pan: 'pan',
+      currency: 'currency',
+      payment_method: 'payment_method',
+      account_number: 'account_no',
+      ifsc_code: 'ifsc',
+      hostel_number: 'hostel_no',
+      po_number: 'po_number',
+      place_of_supply: 'place_of_supply',
+      remarks: 'remarks',
+      amount_paid: 'amount_paid',
+      amount_remaining: 'amount_remaining',
+      shipping_amount: 'shipping_amount',
+      order_number: 'order_number',
+      waybill_number: 'waybill_number',
+      phone: 'phone',
+      email: 'email',
+      customer_name: 'customer_name',
+      billing_address: 'billing_address',
+      shipping_address: 'shipping_address',
+      items_count: 'items_count',
+      // Fallbacks in case they are already stored as DB columns
+      vendor: 'vendor',
+      invoice_no: 'invoice_no',
+      total: 'total',
+      amount: 'amount',
+      tax: 'tax',
+      account_no: 'account_no',
+      ifsc: 'ifsc',
+      hostel_no: 'hostel_no',
+    };
+
+    const fields: Array<keyof ReceiptData> = [];
+    for (const fieldName of fieldConfig.active_fields) {
+      const key = nameToKeyMap[fieldName];
+      if (key && !fields.includes(key)) {
+        fields.push(key);
+      }
+    }
+
+    // Always ensure vendor is the primary field for identification/matching
+    if (!fields.includes('vendor')) {
+      fields.unshift('vendor');
+    }
+
+    // Always ensure remarks is included at the end for manual review notes
+    if (!fields.includes('remarks')) {
+      fields.push('remarks');
+    }
+
+    return fields.length > 0 ? fields : defaultFields;
+  }, [fieldConfig]);
 
   // Zoom state
   const [zoom, setZoom] = useState(1);
@@ -317,11 +443,15 @@ const ReceiptPreviewEditor = ({ files, activeIndex, setActiveIndex, receiptDataM
         <div className="min-h-0 overflow-auto p-3 xl:p-3">
           {activeFile ? (
             <div className="flex h-full min-h-0 flex-col gap-2">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-2 mb-1 shrink-0">
+                <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider">Receipt Details</h3>
+                <AccuracyPill confidence={receiptData.confidence} />
+              </div>
               <div className="grid items-start gap-2 lg:grid-cols-2">
-                {FIELD_GROUPS.flat().map((field) => {
-                  const isRemarks = field === 'remarks';
-                  const isDate = field === 'date';
-                  const isNumber = field === 'amount' || field === 'tax' || field === 'total' || field === 'hostel_no';
+                {activeFields.map((field) => {
+                  const isRemarks = field === 'remarks' || (field as string) === 'billing_address' || (field as string) === 'shipping_address';
+                  const isDate = field === 'date' || field === 'due_date';
+                  const isNumber = field === 'amount' || field === 'tax' || field === 'total' || field === 'hostel_no' || field === 'discount' || field === 'amount_paid' || field === 'amount_remaining' || field === 'shipping_amount' || field === 'items_count';
 
                   if (field === 'vendor') {
                     return (
@@ -393,7 +523,7 @@ const ReceiptPreviewEditor = ({ files, activeIndex, setActiveIndex, receiptDataM
                       </span>
                       {isRemarks ? (
                         <textarea
-                          value={receiptData[field]}
+                          value={receiptData[field] ?? ''}
                           onChange={(event) => updateField(field, event.target.value)}
                           placeholder={FIELD_PLACEHOLDERS[field]}
                           rows={2}
@@ -403,7 +533,7 @@ const ReceiptPreviewEditor = ({ files, activeIndex, setActiveIndex, receiptDataM
                         <input
                           type={isDate ? 'date' : 'text'}
                           inputMode={isNumber ? 'decimal' : 'text'}
-                          value={receiptData[field]}
+                          value={receiptData[field] ?? ''}
                           onChange={(event) => updateField(field, event.target.value)}
                           placeholder={FIELD_PLACEHOLDERS[field]}
                           className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-sm text-slate-800 outline-none transition-colors placeholder:text-slate-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
@@ -461,4 +591,4 @@ const ReceiptPreviewEditor = ({ files, activeIndex, setActiveIndex, receiptDataM
   );
 };
 
-export default ReceiptPreviewEditor;
+export default memo(ReceiptPreviewEditor);

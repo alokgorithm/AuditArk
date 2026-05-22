@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   useReceipt, useReceiptEdits, useUpdateReceipt, useUpdateStatus,
@@ -12,6 +12,8 @@ import {
 
 import { API_BASE } from '../api/client';
 import { useModal } from '../components/modal/useModal';
+import { useFieldConfig } from '../hooks/useSettings';
+import AccuracyPill from '../components/AccuracyPill';
 
 // ───── Inline Editable Field (click-to-edit, no icon) ─────
 
@@ -151,7 +153,7 @@ function ImageViewer({ src }: { src: string | null }) {
 
 // ───── Main ReceiptDetail Page ─────
 
-const FIELDS: FieldDef[] = [
+const DEFAULT_FIELDS: FieldDef[] = [
   { key: 'vendor', label: 'Vendor', required: true },
   { key: 'date', label: 'Date', type: 'date' },
   { key: 'invoice_no', label: 'Invoice No' },
@@ -165,6 +167,39 @@ const FIELDS: FieldDef[] = [
   { key: 'remarks', label: 'Remarks' },
 ];
 
+const FIELD_META: Record<string, { label: string; type?: string; required?: boolean }> = {
+  vendor: { label: 'Vendor', required: true },
+  date: { label: 'Date', type: 'date' },
+  invoice_no: { label: 'Invoice No' },
+  hostel_no: { label: 'Hostel', type: 'number' },
+  amount: { label: 'Amount', type: 'number', required: true },
+  tax: { label: 'Tax', type: 'number' },
+  total: { label: 'Total', type: 'number', required: true },
+  category: { label: 'Category' },
+  account_no: { label: 'Account No' },
+  ifsc: { label: 'IFSC' },
+  remarks: { label: 'Remarks' },
+  gstin: { label: 'GSTIN' },
+  pan: { label: 'PAN' },
+  currency: { label: 'Currency' },
+  payment_method: { label: 'Payment Method' },
+  due_date: { label: 'Due Date', type: 'date' },
+  discount: { label: 'Discount', type: 'number' },
+  po_number: { label: 'PO Number' },
+  place_of_supply: { label: 'Place of Supply' },
+  amount_paid: { label: 'Amount Paid', type: 'number' },
+  amount_remaining: { label: 'Amount Remaining', type: 'number' },
+  shipping_amount: { label: 'Shipping Amount', type: 'number' },
+  order_number: { label: 'Order Number' },
+  waybill_number: { label: 'Waybill Number' },
+  phone: { label: 'Phone' },
+  email: { label: 'Email' },
+  customer_name: { label: 'Customer Name' },
+  billing_address: { label: 'Billing Address' },
+  shipping_address: { label: 'Shipping Address' },
+  items_count: { label: 'Items Count', type: 'number' },
+};
+
 export default function ReceiptDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -177,6 +212,19 @@ export default function ReceiptDetail() {
   const deleteReceipt = useDeleteReceipt();
   const deleteImage = useDeleteReceiptImage();
   const { openConfirm } = useModal();
+
+  // Dynamic fields from settings
+  const { data: fieldConfig } = useFieldConfig();
+  const FIELDS: FieldDef[] = useMemo(() => {
+    return fieldConfig?.detail_fields
+      ? fieldConfig.detail_fields.map(key => {
+          const meta = FIELD_META[key];
+          return meta
+            ? { key, label: meta.label, type: meta.type, required: meta.required }
+            : { key, label: key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) };
+        })
+      : DEFAULT_FIELDS;
+  }, [fieldConfig]);
 
   // Fetch batch receipts for image strip + navigation
   const batchId = receipt?.batch_id;
@@ -198,33 +246,21 @@ export default function ReceiptDetail() {
     });
     setFormValues(vals);
     setDirty(false);
-  }, [receipt]);
+  }, [receipt, FIELDS]);
 
   // Navigation
   const currentIdx = batchReceipts.findIndex(r => r.id === receiptId);
   const prevId = currentIdx > 0 ? batchReceipts[currentIdx - 1].id : null;
   const nextId = currentIdx < batchReceipts.length - 1 ? batchReceipts[currentIdx + 1].id : null;
 
-  const goTo = (rid: number) => navigate(`/receipts/${rid}`, { replace: true });
+  const goTo = useCallback((rid: number) => navigate(`/receipts/${rid}`, { replace: true }), [navigate]);
 
-  // Keyboard nav
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).tagName === 'INPUT') return;
-      if (e.key === 'ArrowLeft' && prevId) goTo(prevId);
-      if (e.key === 'ArrowRight' && nextId) goTo(nextId);
-      if (e.ctrlKey && e.key === 's') { e.preventDefault(); handleSave(); }
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  });
-
-  const handleFieldChange = (key: string, val: string) => {
+  const handleFieldChange = useCallback((key: string, val: string) => {
     setFormValues(prev => ({ ...prev, [key]: val }));
     setDirty(true);
-  };
+  }, []);
 
-  const buildUpdates = () => {
+  const buildUpdates = useCallback(() => {
     if (!receipt) return {};
     const updates: Record<string, unknown> = {};
     FIELDS.forEach(f => {
@@ -240,9 +276,9 @@ export default function ReceiptDetail() {
       }
     });
     return updates;
-  };
+  }, [receipt, FIELDS, formValues]);
 
-  const handleSave = () => {
+  const handleSave = useCallback(() => {
     if (!receiptId) return;
     const updates = buildUpdates();
     if (Object.keys(updates).length === 0 && receipt?.status === 'reviewed') return;
@@ -262,12 +298,24 @@ export default function ReceiptDetail() {
       doStatusUpdate();
     }
     setDirty(false);
-  };
+  }, [receiptId, buildUpdates, receipt?.status, updateStatus, updateReceipt]);
 
-  const handleSaveAndNext = () => {
+  const handleSaveAndNext = useCallback(() => {
     handleSave();
     if (nextId) setTimeout(() => goTo(nextId), 150);
-  };
+  }, [handleSave, nextId, goTo]);
+
+  // Keyboard nav
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement).tagName === 'INPUT') return;
+      if (e.key === 'ArrowLeft' && prevId) goTo(prevId);
+      if (e.key === 'ArrowRight' && nextId) goTo(nextId);
+      if (e.ctrlKey && e.key === 's') { e.preventDefault(); handleSave(); }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [prevId, nextId, goTo, handleSave]);
 
   const handleDelete = () => {
     if (!receiptId) return;
@@ -342,6 +390,8 @@ export default function ReceiptDetail() {
               {receipt.status}
             </span>
           )}
+          <AccuracyPill confidence={receipt.confidence} className="ml-2" />
+
           {missingFields.length > 0 && (
             <span className="text-[10px] font-bold text-amber-600 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full ml-1">
               {missingFields.length} missing

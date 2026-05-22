@@ -15,6 +15,27 @@ export type ReceiptData = {
   account_no: string;
   ifsc: string;
   remarks: string;
+  gstin?: string;
+  pan?: string;
+  currency?: string;
+  payment_method?: string;
+  due_date?: string;
+  discount?: string;
+  po_number?: string;
+  place_of_supply?: string;
+  confidence?: number | null;
+  // Dynamic extra fields
+  amount_paid?: string;
+  amount_remaining?: string;
+  shipping_amount?: string;
+  order_number?: string;
+  waybill_number?: string;
+  phone?: string;
+  email?: string;
+  customer_name?: string;
+  billing_address?: string;
+  shipping_address?: string;
+  items_count?: string;
 };
 
 type PushBatchButtonProps = {
@@ -26,18 +47,42 @@ type PushBatchButtonProps = {
   onPushSuccess?: () => void;
 };
 
-const toPayload = (data: ReceiptData) => ({
-  vendor: data.vendor,
-  date: data.date,
-  invoice_no: data.invoice_no,
-  amount: data.amount,
-  tax: data.tax,
-  total: data.total,
-  hostel_no: data.hostel_no,
-  account_no: data.account_no,
-  ifsc: data.ifsc,
-  remarks: data.remarks,
-});
+const toPayload = (data: ReceiptData) => {
+  const extraFieldsObj: Record<string, string> = {};
+  const extraKeys = [
+    'amount_paid', 'amount_remaining', 'shipping_amount', 'order_number',
+    'waybill_number', 'phone', 'email', 'customer_name',
+    'billing_address', 'shipping_address', 'items_count'
+  ];
+  for (const k of extraKeys) {
+    const val = data[k as keyof ReceiptData];
+    if (val !== undefined && val !== null && val !== '') {
+      extraFieldsObj[k] = String(val);
+    }
+  }
+  return {
+    vendor: data.vendor,
+    date: data.date,
+    invoice_no: data.invoice_no,
+    amount: data.amount,
+    tax: data.tax,
+    total: data.total,
+    hostel_no: data.hostel_no,
+    account_no: data.account_no,
+    ifsc: data.ifsc,
+    remarks: data.remarks,
+    gstin: data.gstin || '',
+    pan: data.pan || '',
+    currency: data.currency || '',
+    payment_method: data.payment_method || '',
+    due_date: data.due_date || '',
+    discount: data.discount || '0.00',
+    po_number: data.po_number || '',
+    place_of_supply: data.place_of_supply || '',
+    confidence: data.confidence !== undefined ? data.confidence : null,
+    extra_fields: Object.keys(extraFieldsObj).length > 0 ? JSON.stringify(extraFieldsObj) : null,
+  };
+};
 
 export async function pushToDatabase(
   batchId: number,

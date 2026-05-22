@@ -10,6 +10,7 @@ import ReceiptDetail from './pages/ReceiptDetail';
 import VendorPage from './pages/VendorPage';
 import Reports from './pages/Reports';
 import Exports from './pages/Exports';
+import Settings from './pages/Settings';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -46,6 +47,7 @@ export default function App() {
               <Route path="vendors" element={<VendorPage />} />
               <Route path="reports" element={<Reports />} />
               <Route path="exports" element={<Exports />} />
+              <Route path="settings" element={<Settings />} />
             </Route>
           </Routes>
         </BrowserRouter>

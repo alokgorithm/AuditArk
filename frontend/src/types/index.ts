@@ -17,9 +17,45 @@ export interface Receipt {
   image_path: string | null;
   image_hash: string | null;
   status: 'pending' | 'processing' | 'extracted' | 'reviewed' | 'locked';
+  gstin?: string | null;
+  pan?: string | null;
+  currency?: string | null;
+  payment_method?: string | null;
+  due_date?: string | null;
+  discount?: number | null;
+  po_number?: string | null;
+  place_of_supply?: string | null;
+  extra_fields?: Record<string, unknown> | null;
+  amount_paid?: string | null;
+  amount_remaining?: string | null;
+  shipping_amount?: string | null;
+  order_number?: string | null;
+  waybill_number?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  customer_name?: string | null;
+  billing_address?: string | null;
+  shipping_address?: string | null;
+  items_count?: string | null;
   created_at: string;
   updated_at: string;
 }
+
+export interface FieldConfig {
+  active_fields: string[];
+  table_columns: string[];
+  detail_fields: string[];
+  export_columns: string[];
+}
+
+export interface AvailableField {
+  name: string;
+  label: string;
+  description: string;
+  category: string;
+  db_column: string;
+}
+
 
 export interface QueryResponse {
   count: number;
@@ -31,7 +67,8 @@ export interface Batch {
   name: string;
   source_folder: string;
   created_at?: string;
-  receipt_count?: number; 
+  receipt_count?: number;
+  staging_count?: number;
 }
 
 export interface Vendor {

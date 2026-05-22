@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { Trash2 } from 'lucide-react';
 import type { ReceiptFile } from '../hooks/useFileUpload';
 import StatusBadge from './StatusBadge';
@@ -88,4 +88,4 @@ const ThumbnailStrip = ({
   );
 };
 
-export default ThumbnailStrip;
+export default memo(ThumbnailStrip);

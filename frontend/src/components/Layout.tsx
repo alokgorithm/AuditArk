@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Outlet, NavLink } from 'react-router-dom';
-import { LayoutDashboard, Folder, Receipt, Users, BarChart3, Download, X, Globe, Mail, User } from 'lucide-react';
+import { LayoutDashboard, Folder, Receipt, Users, BarChart3, Download, X, Globe, Mail, User, Settings } from 'lucide-react';
 import devPhoto from '../assets/dev_photo_no_bg.png';
 import appLogo from '../assets/app_logo.png';
 
@@ -48,6 +48,21 @@ export default function Layout() {
             </NavLink>
           ))}
         </nav>
+        <div className="px-4 pb-4">
+          <div className="border-t border-white/20 pt-2">
+            <NavLink
+              to="/settings"
+              className={({ isActive }) =>
+                `flex items-center space-x-3 px-4 py-3 rounded-lg transition-colors ${
+                  isActive ? 'bg-[#F2F7FB] text-[#1F4E79] font-semibold' : 'hover:bg-white/10 text-slate-300 hover:text-white'
+                }`
+              }
+            >
+              <Settings size={20} />
+              <span>Settings</span>
+            </NavLink>
+          </div>
+        </div>
       </aside>
 
       {/* Main Content */}

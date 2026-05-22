@@ -3,6 +3,7 @@
 import csv
 import hashlib
 import io
+import json
 import re
 import sqlite3
 from datetime import datetime
@@ -13,6 +14,14 @@ from services.vendor_service import normalize_vendor
 EDITABLE_FIELDS = {
     "vendor", "date", "invoice_no", "amount", "tax", "total",
     "category", "hostel_no", "account_no", "ifsc", "remarks",
+    "gstin", "pan", "currency", "payment_method", "due_date",
+    "discount", "po_number", "place_of_supply",
+}
+
+EXTRA_FIELDS = {
+    "amount_paid", "amount_remaining", "shipping_amount", "order_number",
+    "waybill_number", "phone", "email", "customer_name", "billing_address",
+    "shipping_address", "items_count"
 }
 
 
@@ -58,12 +67,34 @@ def insert_receipt(conn: sqlite3.Connection, data: dict) -> int:
     normalized = normalize_vendor(conn, data.get("vendor"))
     status = data.get("status", "extracted")
 
+    # Merge existing extra_fields and flat extra fields
+    extra_fields = data.get("extra_fields")
+    extra_data = {}
+    if extra_fields:
+        if isinstance(extra_fields, str):
+            try:
+                import json
+                extra_data = json.loads(extra_fields)
+            except Exception:
+                pass
+        elif isinstance(extra_fields, dict):
+            extra_data = extra_fields
+
+    for f in EXTRA_FIELDS:
+        if f in data and data[f] is not None:
+            extra_data[f] = data[f]
+
+    extra_fields_json = json.dumps(extra_data) if extra_data else None
+
     conn.execute(
         """INSERT INTO receipts
            (batch_id, vendor, normalized_vendor, date, invoice_no,
             amount, tax, total, category, hostel_no, account_no, ifsc,
-            remarks, confidence, image_path, image_hash, status)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            remarks, confidence, image_path, image_hash, status,
+            gstin, pan, currency, payment_method, due_date,
+            discount, po_number, place_of_supply, extra_fields)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                   ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             data["batch_id"],
             data.get("vendor"),
@@ -82,6 +113,15 @@ def insert_receipt(conn: sqlite3.Connection, data: dict) -> int:
             data.get("image_path"),
             data.get("image_hash"),
             status,
+            data.get("gstin"),
+            data.get("pan"),
+            data.get("currency"),
+            data.get("payment_method"),
+            _parse_ocr_date(data.get("due_date")),
+            _safe_float(data.get("discount")),
+            data.get("po_number"),
+            data.get("place_of_supply"),
+            extra_fields_json,
         ),
     )
     receipt_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
@@ -100,9 +140,36 @@ def update_receipt(conn: sqlite3.Connection, receipt_id: int, updates: dict) -> 
         raise ValueError(f"Receipt {receipt_id} not found")
 
     vendor_changed = False
+    extra_fields_updated = False
+    
+    # Load current extra fields
+    extra_fields_dict = {}
+    if current["extra_fields"]:
+        try:
+            extra_fields_dict = json.loads(current["extra_fields"])
+        except Exception:
+            pass
 
     for field, new_value in updates.items():
-        if field not in EDITABLE_FIELDS:
+        if field not in EDITABLE_FIELDS and field not in EXTRA_FIELDS:
+            continue
+
+        if field in EXTRA_FIELDS:
+            old_value = extra_fields_dict.get(field)
+            old_str = str(old_value) if old_value is not None else None
+            new_str = str(new_value) if new_value is not None else None
+
+            if old_str == new_str:
+                continue
+
+            conn.execute(
+                """INSERT INTO receipt_edits (receipt_id, batch_id, field_name, old_value, new_value)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (receipt_id, current["batch_id"], field, old_str, new_str),
+            )
+
+            extra_fields_dict[field] = new_value
+            extra_fields_updated = True
             continue
 
         old_value = current[field]
@@ -134,6 +201,12 @@ def update_receipt(conn: sqlite3.Connection, receipt_id: int, updates: dict) -> 
         if field == "vendor":
             vendor_changed = True
 
+    if extra_fields_updated:
+        conn.execute(
+            "UPDATE receipts SET extra_fields = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (json.dumps(extra_fields_dict), receipt_id),
+        )
+
     if vendor_changed:
         updated = conn.execute("SELECT vendor FROM receipts WHERE id = ?", (receipt_id,)).fetchone()
         normalized = normalize_vendor(conn, updated["vendor"])
@@ -142,7 +215,7 @@ def update_receipt(conn: sqlite3.Connection, receipt_id: int, updates: dict) -> 
             (normalized, receipt_id),
         )
 
-    return dict(conn.execute("SELECT * FROM receipts WHERE id = ?", (receipt_id,)).fetchone())
+    return get_receipt(conn, receipt_id)
 
 
 def update_receipt_status(conn: sqlite3.Connection, receipt_id: int, status: str) -> dict:
@@ -191,7 +264,37 @@ def bulk_delete_receipts(conn: sqlite3.Connection, receipt_ids: list[int]) -> in
 
 def get_receipt(conn: sqlite3.Connection, receipt_id: int) -> dict | None:
     row = conn.execute("SELECT * FROM receipts WHERE id = ?", (receipt_id,)).fetchone()
-    return dict(row) if row else None
+    if not row:
+        return None
+    res = dict(row)
+    extra_dict = {}
+    if res.get("extra_fields"):
+        try:
+            extra_dict = json.loads(res["extra_fields"])
+        except Exception:
+            pass
+    for f in ["order_number", "waybill_number", "phone", "email", "customer_name", "billing_address", "shipping_address"]:
+        res[f] = extra_dict.get(f) or ""
+        
+    for f in ["amount_paid", "amount_remaining", "shipping_amount"]:
+        val = extra_dict.get(f)
+        if val is None or val == "":
+            res[f] = None
+        else:
+            try:
+                res[f] = float(str(val).replace(",", ""))
+            except (ValueError, TypeError):
+                res[f] = None
+                
+    val = extra_dict.get("items_count")
+    if val is None or val == "":
+        res["items_count"] = None
+    else:
+        try:
+            res["items_count"] = int(val)
+        except (ValueError, TypeError):
+            res["items_count"] = None
+    return res
 
 
 def get_receipt_edits(conn: sqlite3.Connection, receipt_id: int) -> list[dict]:

@@ -46,6 +46,39 @@ def query_receipts(
     where_clause = " AND ".join(conditions) if conditions else "1=1"
     sql = f"SELECT * FROM receipts WHERE {where_clause} ORDER BY date ASC"
 
+    import json
     rows = conn.execute(sql, params).fetchall()
-    results = [dict(r) for r in rows]
+    results = []
+    for r in rows:
+        res = dict(r)
+        extra_dict = {}
+        if res.get("extra_fields"):
+            try:
+                extra_dict = json.loads(res["extra_fields"])
+            except Exception:
+                pass
+        # Unpack the 11 extra fields flatly with safe type conversions
+        for f in ["order_number", "waybill_number", "phone", "email", "customer_name", "billing_address", "shipping_address"]:
+            res[f] = extra_dict.get(f) or ""
+            
+        for f in ["amount_paid", "amount_remaining", "shipping_amount"]:
+            val = extra_dict.get(f)
+            if val is None or val == "":
+                res[f] = None
+            else:
+                try:
+                    res[f] = float(str(val).replace(",", ""))
+                except (ValueError, TypeError):
+                    res[f] = None
+                    
+        val = extra_dict.get("items_count")
+        if val is None or val == "":
+            res["items_count"] = None
+        else:
+            try:
+                res["items_count"] = int(val)
+            except (ValueError, TypeError):
+                res["items_count"] = None
+
+        results.append(res)
     return len(results), results

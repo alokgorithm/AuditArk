@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useBatches, useCreateBatch } from '../hooks/useBatches';
-import { FolderPlus, X, Eye, Upload } from 'lucide-react';
+import { useBatches, useCreateBatch, useDeleteBatch } from '../hooks/useBatches';
+import { FolderPlus, X, Eye, Upload, Trash2 } from 'lucide-react';
 import { formatDate } from '../utils/formatters';
 import { useModal } from '../components/modal/useModal';
 
@@ -9,8 +9,39 @@ export default function BatchManager() {
   const navigate = useNavigate();
   const { data: batches, isLoading } = useBatches();
   const createBatch = useCreateBatch();
+  const deleteBatch = useDeleteBatch();
   const { openConfirm } = useModal();
   const [isModalOpen, setIsModalOpen] = useState(false);
+
+  const handleDeleteClick = (batch: any) => {
+    const stagingCount = batch.staging_count ?? 0;
+    
+    if (stagingCount === 0) {
+      openConfirm({
+        title: 'Delete Batch',
+        message: `Are you sure you want to delete the batch "${batch.name}"? Pushed receipts will be preserved, but the batch record and any temporary files will be deleted.`,
+        confirmText: 'Delete',
+        cancelText: 'Cancel',
+        onConfirm: () => {
+          deleteBatch.mutate(batch.id);
+        },
+      });
+    } else {
+      openConfirm({
+        title: 'Safe Deletion Check',
+        message: `Batch "${batch.name}" contains ${stagingCount} unpushed staging draft${stagingCount !== 1 ? 's' : ''}. Pushed receipts will be preserved, but unpushed drafts will be lost if you force delete.`,
+        confirmText: 'Review and Push',
+        secondaryText: 'Force Delete (without review)',
+        cancelText: 'Cancel',
+        onConfirm: () => {
+          navigate(`/batches/${batch.id}/stage`);
+        },
+        onSecondary: () => {
+          deleteBatch.mutate(batch.id);
+        },
+      });
+    }
+  };
   const [newBatchName, setNewBatchName] = useState('');
   const [newBatchFolder, setNewBatchFolder] = useState('');
 
@@ -109,7 +140,14 @@ export default function BatchManager() {
                 >
                   {count} Receipt{count !== 1 ? 's' : ''} — View
                 </button>
-                <div className="flex gap-1">
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => handleDeleteClick(batch)}
+                    className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors border border-transparent hover:border-rose-100"
+                    title="Delete Batch"
+                  >
+                    <Trash2 size={16} />
+                  </button>
                   <span className="text-[10px] text-slate-400 bg-slate-100 px-2 py-0.5 rounded">
                     JPG, PNG, WebP, BMP
                   </span>

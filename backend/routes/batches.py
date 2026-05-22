@@ -1,9 +1,12 @@
-"""Batch CRUD + multi-format upload + push endpoints."""
+"""Batch CRUD + multi-format upload + push + delete endpoints."""
 
 import json
+import shutil
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form
 
+from config import DATA_DIR
 from database.connection import get_db
 from models.schemas import BatchCreate, BatchResponse
 from services.upload_service import process_uploaded_files, save_image
@@ -11,12 +14,26 @@ from services.receipt_service import insert_receipt, compute_image_hash, check_d
 
 router = APIRouter(prefix="/api/batches", tags=["batches"])
 
+STAGING_DIR = DATA_DIR / "staging"
+
 
 @router.get("", response_model=list[BatchResponse])
 def list_batches():
     with get_db() as conn:
-        rows = conn.execute("SELECT * FROM batches ORDER BY created_at DESC").fetchall()
-        return [dict(r) for r in rows]
+        rows = conn.execute("""
+            SELECT b.*,
+                   COALESCE((SELECT COUNT(*) FROM staging_receipts s WHERE s.batch_id = b.id), 0) AS staging_count
+            FROM batches b
+            ORDER BY b.created_at DESC
+        """).fetchall()
+        result = []
+        for r in rows:
+            d = dict(r)
+            # Ensure staging_count is in the dict
+            if "staging_count" not in d:
+                d["staging_count"] = 0
+            result.append(d)
+        return result
 
 
 @router.post("", response_model=BatchResponse, status_code=201)
@@ -101,22 +118,39 @@ async def push_batch(
             img_hash = None
             fname = r.get("filename")
 
-            if fname and fname in file_contents:
-                content = file_contents[fname]
-                img_hash = compute_image_hash(content)
+            if fname:
+                content = b""
+                # Check if it was uploaded with non-empty content
+                if fname in file_contents and len(file_contents[fname]) > 0:
+                    content = file_contents[fname]
+                else:
+                    # Try to read the actual image file from the backend staging directory
+                    staging_file = STAGING_DIR / str(batch_id) / fname
+                    if staging_file.exists():
+                        try:
+                            content = staging_file.read_bytes()
+                        except Exception as e:
+                            print(f"Error reading staging file {staging_file}: {e}")
 
-                # Skip duplicates
-                existing = check_duplicate(conn, img_hash)
-                if existing:
-                    duplicates.append({
-                        "file": fname,
-                        "existing_receipt_id": existing["id"],
-                        "existing_batch_id": existing["batch_id"],
-                    })
-                    continue
+                # Fallback to the uploaded file if we still have no content (e.g. really an empty file upload)
+                if not content and fname in file_contents:
+                    content = file_contents[fname]
 
-                abs_path = save_image(batch_id, fname, content)
-                img_path = f"images/{batch_id}/{abs_path.name}"
+                if content:
+                    img_hash = compute_image_hash(content)
+
+                    # Skip duplicates
+                    existing = check_duplicate(conn, img_hash)
+                    if existing:
+                        duplicates.append({
+                            "file": fname,
+                            "existing_receipt_id": existing["id"],
+                            "existing_batch_id": existing["batch_id"],
+                        })
+                        continue
+
+                    abs_path = save_image(batch_id, fname, content)
+                    img_path = f"images/{batch_id}/{abs_path.name}"
 
             hostel_no = None
             if r.get("hostel_no"):
@@ -125,7 +159,7 @@ async def push_batch(
                 except (ValueError, TypeError):
                     pass
 
-            insert_receipt(conn, {
+            receipt_data = {
                 "batch_id": batch_id,
                 "vendor": r.get("vendor") or None,
                 "date": r.get("date") or None,
@@ -137,10 +171,25 @@ async def push_batch(
                 "account_no": r.get("account_no") or None,
                 "ifsc": r.get("ifsc") or None,
                 "remarks": r.get("remarks") or None,
+                "gstin": r.get("gstin") or None,
+                "pan": r.get("pan") or None,
+                "currency": r.get("currency") or None,
+                "payment_method": r.get("payment_method") or None,
+                "due_date": r.get("due_date") or None,
+                "discount": r.get("discount") or None,
+                "po_number": r.get("po_number") or None,
+                "place_of_supply": r.get("place_of_supply") or None,
+                "extra_fields": r.get("extra_fields") or None,
+                "confidence": r.get("confidence") if r.get("confidence") is not None else None,
                 "image_path": img_path,
                 "image_hash": img_hash,
                 "status": "reviewed",
-            })
+            }
+            # Copy flat extra fields from frontend request so they get persisted into extra_fields JSON blob
+            for f in ["amount_paid", "amount_remaining", "shipping_amount", "order_number", "waybill_number", "phone", "email", "customer_name", "billing_address", "shipping_address", "items_count"]:
+                if f in r:
+                    receipt_data[f] = r[f]
+            insert_receipt(conn, receipt_data)
             inserted += 1
 
         return {
@@ -148,3 +197,34 @@ async def push_batch(
             "inserted": inserted,
             "duplicates": duplicates,
         }
+
+
+@router.delete("/{batch_id}")
+def delete_batch(batch_id: int):
+    with get_db() as conn:
+        # Check if the batch exists
+        batch = conn.execute("SELECT id FROM batches WHERE id = ?", (batch_id,)).fetchone()
+        if not batch:
+            raise HTTPException(status_code=404, detail="Batch not found")
+
+        # Update reviewed receipts to set batch_id = NULL
+        conn.execute("UPDATE receipts SET batch_id = NULL WHERE batch_id = ?", (batch_id,))
+
+        # Delete staging drafts
+        conn.execute("DELETE FROM staging_receipts WHERE batch_id = ?", (batch_id,))
+
+        # Delete the batch record
+        conn.execute("DELETE FROM batches WHERE id = ?", (batch_id,))
+        conn.commit()
+
+    # Clean up temporary images in data/staging/{batch_id}/
+    staging_batch_dir = STAGING_DIR / str(batch_id)
+    if staging_batch_dir.exists():
+        try:
+            shutil.rmtree(staging_batch_dir)
+        except Exception as e:
+            # Log warning but don't fail the request
+            print(f"Warning: failed to delete staging directory {staging_batch_dir}: {e}")
+
+    return {"status": "ok", "message": f"Batch {batch_id} deleted successfully."}
+

@@ -8,11 +8,42 @@ from openpyxl.styles import Font, PatternFill, Alignment, numbers
 from openpyxl.utils import get_column_letter
 
 from services.query_engine import query_receipts
+from database.connection import get_db
+from services.settings_service import get_field_config
 
 HEADER_FONT = Font(bold=True, color="FFFFFF", size=11)
 HEADER_FILL = PatternFill(start_color="1F4E79", end_color="1F4E79", fill_type="solid")
 ALT_ROW_FILL = PatternFill(start_color="F2F7FB", end_color="F2F7FB", fill_type="solid")
 CURRENCY_FMT = '#,##0.00'
+
+# Maps db column names to display labels
+COLUMN_LABELS = {
+    "id": "ID",
+    "batch_id": "Batch",
+    "vendor": "Vendor",
+    "normalized_vendor": "Normalized Vendor",
+    "date": "Date",
+    "invoice_no": "Invoice No",
+    "amount": "Amount",
+    "tax": "Tax",
+    "total": "Total",
+    "category": "Category",
+    "hostel_no": "Hostel",
+    "account_no": "Account No",
+    "ifsc": "IFSC",
+    "remarks": "Remarks",
+    "gstin": "GSTIN",
+    "pan": "PAN",
+    "currency": "Currency",
+    "payment_method": "Payment Method",
+    "due_date": "Due Date",
+    "discount": "Discount",
+    "po_number": "PO Number",
+    "place_of_supply": "Place of Supply",
+    "status": "Status",
+}
+
+CURRENCY_COLUMNS = {"amount", "tax", "total", "discount"}
 
 
 def _style_header(ws, col_count: int):
@@ -53,25 +84,43 @@ def generate_excel(conn: sqlite3.Connection, **filters) -> io.BytesIO:
     """Generate a multi-sheet Excel workbook. Returns bytes buffer."""
     _, receipts = query_receipts(conn, **filters)
 
+    # Read field config for dynamic export columns
+    field_config = get_field_config(conn)
+    export_columns = field_config.get("export_columns", [])
+    if not export_columns:
+        export_columns = field_config.get("table_columns", [])
+
     wb = Workbook()
 
-    # --- Sheet 1: Raw_Data ---
+    # --- Sheet 1: Raw_Data (dynamic columns from settings) ---
     ws = wb.active
     ws.title = "Raw_Data"
-    headers = ["ID", "Batch", "Vendor", "Normalized Vendor", "Date", "Invoice No",
-               "Amount", "Tax", "Total", "Category", "Hostel", "Account No", "IFSC", "Remarks"]
+
+    # Build dynamic columns: always include ID + Batch, then user's selected export columns
+    raw_columns = ["id", "batch_id"] + [c for c in export_columns if c not in ("id", "batch_id", "status")]
+    # Always include status at the end
+    if "status" not in raw_columns:
+        raw_columns.append("status")
+
+    headers = [COLUMN_LABELS.get(c, c.replace("_", " ").title()) for c in raw_columns]
     ws.append(headers)
     _style_header(ws, len(headers))
 
+    # Track which columns are currency for formatting
+    currency_col_indices = []
+    for i, col in enumerate(raw_columns, 1):
+        if col in CURRENCY_COLUMNS:
+            currency_col_indices.append(i)
+
     for r in receipts:
-        ws.append([
-            r["id"], r["batch_id"], r["vendor"], r["normalized_vendor"],
-            r["date"], r["invoice_no"], r["amount"], r["tax"], r["total"],
-            r["category"], r["hostel_no"], r["account_no"], r["ifsc"], r["remarks"],
-        ])
+        row_data = []
+        for col in raw_columns:
+            row_data.append(r.get(col))
+        ws.append(row_data)
 
     _apply_alt_rows(ws, 2, len(receipts) + 1, len(headers))
-    _format_currency_cols(ws, [7, 8, 9], 2, len(receipts) + 1)
+    if currency_col_indices:
+        _format_currency_cols(ws, currency_col_indices, 2, len(receipts) + 1)
     _auto_width(ws)
 
     # --- Sheet 2: Vendor_Summary ---

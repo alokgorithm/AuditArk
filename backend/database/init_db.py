@@ -1,5 +1,6 @@
 """Initialize the database by running schema.sql + migrations."""
 
+import json
 from pathlib import Path
 from database.connection import get_db
 
@@ -19,12 +20,46 @@ def init_db():
         # and CREATE INDEX IF NOT EXISTS now works because columns exist
         conn.executescript(schema_sql)
 
+        # Seed default settings if not present
+        _seed_default_settings(conn)
+
     print("Database initialized.")
 
 
 def init_database():
     """Backward-compatible alias used by existing imports."""
     init_db()
+
+
+def _seed_default_settings(conn):
+    """Insert default field configuration if not already set."""
+    row = conn.execute("SELECT key FROM user_settings WHERE key = 'field_config'").fetchone()
+    if not row:
+        default_config = {
+            "active_fields": [
+                "vendor_name", "invoice_number", "date", "grand_total",
+                "sub_total", "total_tax", "gstin", "currency"
+            ],
+            "table_columns": [
+                "date", "vendor", "invoice_no", "hostel_no",
+                "amount", "tax", "total", "category", "status"
+            ],
+            "detail_fields": [
+                "vendor", "date", "invoice_no", "hostel_no",
+                "amount", "tax", "total", "category",
+                "account_no", "ifsc", "remarks"
+            ],
+            "export_columns": [
+                "date", "vendor", "invoice_no", "amount", "tax", "total",
+                "category", "gstin", "currency"
+            ]
+        }
+        conn.execute(
+            "INSERT INTO user_settings (key, value) VALUES (?, ?)",
+            ("field_config", json.dumps(default_config)),
+        )
+        conn.commit()
+        print("  Seeded default field configuration.")
 
 
 def _run_migrations(conn):
@@ -47,6 +82,36 @@ def _run_migrations(conn):
     if "image_hash" not in existing:
         conn.execute("ALTER TABLE receipts ADD COLUMN image_hash TEXT")
         print("  Migration: added 'image_hash' column")
+
+    # New columns for bill_extractor integration
+    new_receipt_columns = {
+        "gstin": "TEXT",
+        "pan": "TEXT",
+        "currency": "TEXT",
+        "payment_method": "TEXT",
+        "due_date": "TEXT",
+        "discount": "REAL",
+        "po_number": "TEXT",
+        "place_of_supply": "TEXT",
+        "extra_fields": "TEXT",
+    }
+
+    for col_name, col_type in new_receipt_columns.items():
+        if col_name not in existing:
+            conn.execute(f"ALTER TABLE receipts ADD COLUMN {col_name} {col_type}")
+            print(f"  Migration: added '{col_name}' column to receipts")
+
+    # Staging receipts migrations
+    staging_exists = conn.execute(
+        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='staging_receipts'"
+    ).fetchone()[0]
+
+    if staging_exists:
+        staging_cols = {row[1] for row in conn.execute("PRAGMA table_info(staging_receipts)").fetchall()}
+        for col_name, col_type in new_receipt_columns.items():
+            if col_name not in staging_cols:
+                conn.execute(f"ALTER TABLE staging_receipts ADD COLUMN {col_name} {col_type}")
+                print(f"  Migration: added '{col_name}' column to staging_receipts")
 
     # Vendor table migrations for Phase 10 vendor management
     vendor_exists = conn.execute(
@@ -112,5 +177,82 @@ def _run_migrations(conn):
         conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_vendor_normalized ON vendors(normalized_name)"
         )
+
+    # --- Staging receipts: add confidence column ---
+    if staging_exists:
+        staging_cols2 = {row[1] for row in conn.execute("PRAGMA table_info(staging_receipts)").fetchall()}
+        if "confidence" not in staging_cols2:
+            conn.execute("ALTER TABLE staging_receipts ADD COLUMN confidence REAL")
+            print("  Migration: added 'confidence' column to staging_receipts")
+
+    # --- Receipts: make batch_id nullable (remove NOT NULL constraint) ---
+    if table_exists:
+        col_info = conn.execute("PRAGMA table_info(receipts)").fetchall()
+        batch_col = next((c for c in col_info if c[1] == "batch_id"), None)
+        if batch_col and batch_col[3] == 1:  # notnull == 1 means NOT NULL is set
+            print("  Migration: making receipts.batch_id nullable...")
+            # Get all current column names
+            col_names = [c[1] for c in col_info]
+            col_list = ", ".join(col_names)
+
+            conn.execute("PRAGMA foreign_keys=OFF")
+            conn.execute(f"""
+                CREATE TABLE receipts_new (
+                    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                    batch_id        INTEGER REFERENCES batches(id) ON DELETE SET NULL,
+                    vendor          TEXT,
+                    normalized_vendor TEXT,
+                    date            TEXT,
+                    invoice_no      TEXT,
+                    amount          REAL,
+                    tax             REAL,
+                    total           REAL,
+                    category        TEXT,
+                    hostel_no       INTEGER,
+                    account_no      TEXT,
+                    ifsc            TEXT,
+                    remarks         TEXT,
+                    confidence      REAL,
+                    image_path      TEXT,
+                    image_hash      TEXT,
+                    status          TEXT DEFAULT 'extracted',
+                    gstin           TEXT,
+                    pan             TEXT,
+                    currency        TEXT,
+                    payment_method  TEXT,
+                    due_date        TEXT,
+                    discount        REAL,
+                    po_number       TEXT,
+                    place_of_supply TEXT,
+                    extra_fields    TEXT,
+                    created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+
+            # Copy data — only copy columns that exist in both old and new
+            new_cols = {c[1] for c in conn.execute("PRAGMA table_info(receipts_new)").fetchall()}
+            shared = [c for c in col_names if c in new_cols]
+            shared_list = ", ".join(shared)
+            conn.execute(f"INSERT INTO receipts_new ({shared_list}) SELECT {shared_list} FROM receipts")
+            conn.execute("DROP TABLE receipts")
+            conn.execute("ALTER TABLE receipts_new RENAME TO receipts")
+
+            # Recreate indexes
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_receipts_vendor ON receipts(normalized_vendor)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_receipts_date ON receipts(date)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_receipts_hostel ON receipts(hostel_no)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_receipts_batch ON receipts(batch_id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_receipts_hash ON receipts(image_hash)")
+
+            conn.execute("PRAGMA foreign_keys=ON")
+            print("  Migration: receipts.batch_id is now nullable with ON DELETE SET NULL")
+
+    # Clean up corrupt empty-bytes image hashes (SHA256 of empty string)
+    if table_exists:
+        empty_sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        cursor = conn.execute("UPDATE receipts SET image_hash = NULL WHERE image_hash = ?", (empty_sha256,))
+        if cursor.rowcount > 0:
+            print(f"  Migration: cleared {cursor.rowcount} corrupt empty-bytes image hashes")
 
     conn.commit()

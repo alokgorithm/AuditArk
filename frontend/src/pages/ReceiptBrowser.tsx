@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useReceipts, useBulkDelete } from '../hooks/useReceipts';
 import type { ReceiptQueryParams } from '../hooks/useReceipts';
@@ -11,6 +11,61 @@ import type { Receipt } from '../types';
 import { FileSpreadsheet, FileText, Trash2, ArrowLeft } from 'lucide-react';
 import { apiClient } from '../api/client';
 import { useModal } from '../components/modal/useModal';
+import { useFieldConfig } from '../hooks/useSettings';
+import AccuracyPill from '../components/AccuracyPill';
+
+const COLUMN_META: Record<string, { header: string; sortable?: boolean; render?: (r: Receipt) => React.ReactNode }> = {
+  date: { header: 'Date', sortable: true, render: (r) => formatDate(r.date) },
+  vendor: { 
+    header: 'Vendor', 
+    sortable: true, 
+    render: (r) => (
+      <div className="flex items-center gap-2">
+        <span className="font-medium text-slate-800">{r.vendor || 'Unknown'}</span>
+      </div>
+    )
+  },
+  invoice_no: { header: 'Invoice No', sortable: true },
+  hostel_no: { header: 'Hostel No.', sortable: true },
+  amount: { header: 'Amount', sortable: true, render: (r) => formatCurrency(r.amount) },
+  tax: { header: 'Tax', sortable: true, render: (r) => formatCurrency(r.tax) },
+  total: { header: 'Total', sortable: true, render: (r) => <span className="font-semibold text-slate-900">{formatCurrency(r.total)}</span> },
+  category: { header: 'Category', sortable: true },
+  status: { header: 'Status', sortable: true, render: (r) => (
+    <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${
+      r.status === 'reviewed' ? 'bg-emerald-100 text-emerald-700' :
+      r.status === 'locked' ? 'bg-purple-100 text-purple-700' :
+      r.status === 'processing' ? 'bg-blue-100 text-blue-700' :
+      r.status === 'pending' ? 'bg-slate-100 text-slate-600' :
+      'bg-amber-100 text-amber-700'
+    }`}>{r.status}</span>
+  )},
+  confidence: { header: 'Accuracy', sortable: true, render: (r) => <AccuracyPill confidence={r.confidence} /> },
+  account_no: { header: 'Account No', sortable: true },
+  ifsc: { header: 'IFSC', sortable: true },
+  remarks: { header: 'Remarks', sortable: false },
+  gstin: { header: 'GSTIN', sortable: true },
+  pan: { header: 'PAN', sortable: true },
+  currency: { header: 'Currency', sortable: true },
+  payment_method: { header: 'Payment', sortable: true },
+  due_date: { header: 'Due Date', sortable: true, render: (r) => formatDate(r.due_date ?? null) },
+  discount: { header: 'Discount', sortable: true, render: (r) => formatCurrency(r.discount ?? null) },
+  po_number: { header: 'PO No', sortable: true },
+  place_of_supply: { header: 'Place of Supply', sortable: true },
+  amount_paid: { header: 'Amount Paid', sortable: true, render: (r) => formatCurrency(r.amount_paid ? Number(r.amount_paid) : null) },
+  amount_remaining: { header: 'Amount Remaining', sortable: true, render: (r) => formatCurrency(r.amount_remaining ? Number(r.amount_remaining) : null) },
+  shipping_amount: { header: 'Shipping Amount', sortable: true, render: (r) => formatCurrency(r.shipping_amount ? Number(r.shipping_amount) : null) },
+  order_number: { header: 'Order No', sortable: true },
+  waybill_number: { header: 'Waybill No', sortable: true },
+  phone: { header: 'Phone', sortable: true },
+  email: { header: 'Email', sortable: true },
+  customer_name: { header: 'Customer Name', sortable: true },
+  billing_address: { header: 'Billing Address', sortable: true },
+  shipping_address: { header: 'Shipping Address', sortable: true },
+  items_count: { header: 'Items Count', sortable: true },
+};
+
+const DEFAULT_TABLE_COLUMNS = ['date', 'vendor', 'invoice_no', 'hostel_no', 'amount', 'tax', 'total', 'category', 'status', 'confidence'];
 
 export default function ReceiptBrowser() {
   const [searchParams] = useSearchParams();
@@ -23,10 +78,12 @@ export default function ReceiptBrowser() {
   const bulkDelete = useBulkDelete();
   const navigate = useNavigate();
   const { openConfirm } = useModal();
+  const { data: fieldConfig } = useFieldConfig();
 
   // Sync filters when URL batch_id changes
   useEffect(() => {
     if (batchIdParam) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setFilters(prev => ({ ...prev, batch_id: Number(batchIdParam) }));
     }
   }, [batchIdParam]);
@@ -68,7 +125,6 @@ export default function ReceiptBrowser() {
       const endpoint = type === 'excel' ? '/api/export/excel' : '/api/export/pdf';
       const params: Record<string, unknown> = { ...filters };
       if (type === 'pdf') {
-        // Backend requires report_type for PDF exports
         params.report_type = filters.vendor ? 'vendor' : 'monthly';
       }
       
@@ -83,7 +139,7 @@ export default function ReceiptBrowser() {
       document.body.appendChild(link);
       link.click();
       link.parentNode?.removeChild(link);
-    } catch (e) {
+    } catch {
       openConfirm({
         title: 'Export failed',
         message: `Failed to export ${type}.`,
@@ -94,8 +150,54 @@ export default function ReceiptBrowser() {
     }
   };
 
-  const columns = [
-    {
+  const FIELD_TO_COLUMN_MAP: Record<string, string> = {
+    vendor_name: 'vendor',
+    invoice_number: 'invoice_no',
+    date: 'date',
+    due_date: 'due_date',
+    grand_total: 'total',
+    sub_total: 'amount',
+    total_tax: 'tax',
+    discount: 'discount',
+    amount_paid: 'amount_paid',
+    amount_remaining: 'amount_remaining',
+    shipping_amount: 'shipping_amount',
+    gstin: 'gstin',
+    pan: 'pan',
+    place_of_supply: 'place_of_supply',
+    account_number: 'account_no',
+    ifsc_code: 'ifsc',
+    hostel_number: 'hostel_no',
+    po_number: 'po_number',
+    order_number: 'order_number',
+    waybill_number: 'waybill_number',
+    phone: 'phone',
+    email: 'email',
+    customer_name: 'customer_name',
+    billing_address: 'billing_address',
+    shipping_address: 'shipping_address',
+    currency: 'currency',
+    payment_method: 'payment_method',
+    items_count: 'items_count',
+  };
+
+  const tableColumns = useMemo(() => {
+    if (!fieldConfig?.active_fields) return DEFAULT_TABLE_COLUMNS;
+    
+    // Dynamically derive visible table columns from OCR active fields (system settings credentials)
+    const cols = fieldConfig.active_fields.map(f => FIELD_TO_COLUMN_MAP[f] || f);
+    
+    // Always append 'status' at the end of the table if not present
+    if (!cols.includes('status')) {
+      cols.push('status');
+    }
+    
+    return cols;
+  }, [fieldConfig?.active_fields]);
+
+
+  const columns = useMemo(() => {
+    const checkboxCol = {
       key: '_select',
       header: '✓',
       render: (r: Receipt) => (
@@ -107,25 +209,19 @@ export default function ReceiptBrowser() {
           className="w-4 h-4 accent-primary cursor-pointer"
         />
       ),
-    },
-    { key: 'date', header: 'Date', sortable: true, render: (r: Receipt) => formatDate(r.date) },
-    { key: 'vendor', header: 'Vendor', sortable: true, render: (r: Receipt) => <span className="font-medium text-slate-800">{r.vendor || 'Unknown'}</span> },
-    { key: 'invoice_no', header: 'Invoice No', sortable: true },
-    { key: 'hostel_no', header: 'Hostel No.', sortable: true },
-    { key: 'amount', header: 'Amount', sortable: true, render: (r: Receipt) => formatCurrency(r.amount) },
-    { key: 'tax', header: 'Tax', sortable: true, render: (r: Receipt) => formatCurrency(r.tax) },
-    { key: 'total', header: 'Total', sortable: true, render: (r: Receipt) => <span className="font-semibold text-slate-900">{formatCurrency(r.total)}</span> },
-    { key: 'category', header: 'Category', sortable: true },
-    { key: 'status', header: 'Status', sortable: true, render: (r: Receipt) => (
-      <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${
-        r.status === 'reviewed' ? 'bg-emerald-100 text-emerald-700' :
-        r.status === 'locked' ? 'bg-purple-100 text-purple-700' :
-        r.status === 'processing' ? 'bg-blue-100 text-blue-700' :
-        r.status === 'pending' ? 'bg-slate-100 text-slate-600' :
-        'bg-amber-100 text-amber-700'
-      }`}>{r.status}</span>
-    )},
-  ];
+    };
+
+    const dynamicCols = tableColumns.map(colKey => {
+      const meta = COLUMN_META[colKey];
+      if (meta) {
+        return { key: colKey, header: meta.header, sortable: meta.sortable, render: meta.render };
+      }
+      // Fallback for unknown columns
+      return { key: colKey, header: colKey.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()), sortable: true };
+    });
+
+    return [checkboxCol, ...dynamicCols];
+  }, [tableColumns, selected]);
 
   const isBatchView = !!filters.batch_id;
   const receipts = data?.receipts || [];

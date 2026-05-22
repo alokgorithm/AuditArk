@@ -29,7 +29,7 @@ export default function VendorManager() {
     mergeVendors.mutate(
       { source_vendor_id: sourceId as number, target_vendor_id: targetId as number },
       {
-        onSuccess: (data: any) => {
+        onSuccess: (data: { updated_count?: number }) => {
           openConfirm({
             title: 'Merge complete',
             message: `Merged successfully. ${data.updated_count || 'Several'} receipts updated.`,

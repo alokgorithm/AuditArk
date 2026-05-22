@@ -23,6 +23,26 @@ const makeDraftData = (fileName: string): ReceiptData => ({
   account_no: '',
   ifsc: '',
   remarks: '',
+  gstin: '',
+  pan: '',
+  currency: '',
+  payment_method: '',
+  due_date: '',
+  discount: '0.00',
+  po_number: '',
+  place_of_supply: '',
+  confidence: null,
+  amount_paid: '',
+  amount_remaining: '',
+  shipping_amount: '',
+  order_number: '',
+  waybill_number: '',
+  phone: '',
+  email: '',
+  customer_name: '',
+  billing_address: '',
+  shipping_address: '',
+  items_count: '',
 });
 
 const OCR_CONCURRENCY = 3;
@@ -48,6 +68,7 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
   } = useFileUpload();
   const [receiptDataMap, setReceiptDataMap] = useState<Record<string, ReceiptData>>({});
   const filesRef = useRef<ReceiptFile[]>([]);
+  const receiptDataMapRef = useRef<Record<string, ReceiptData>>({});
   const activeOcrCountRef = useRef(0);
   const processingOcrIdsRef = useRef<Set<string>>(new Set());
   const [ocrScanningMap, setOcrScanningMap] = useState<Record<string, boolean>>({});
@@ -58,6 +79,10 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
   useEffect(() => {
     filesRef.current = files;
   }, [files]);
+
+  useEffect(() => {
+    receiptDataMapRef.current = receiptDataMap;
+  }, [receiptDataMap]);
 
   const handleDraftChange = useCallback((fileId: string, data: ReceiptData) => {
     setReceiptDataMap(prev => {
@@ -104,6 +129,26 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
           account_no: current.account_no || extracted.account_no || '',
           ifsc: current.ifsc || extracted.ifsc || '',
           remarks: current.remarks || extracted.remarks || '',
+          gstin: current.gstin || extracted.gstin || '',
+          pan: current.pan || extracted.pan || '',
+          currency: current.currency || extracted.currency || '',
+          payment_method: current.payment_method || extracted.payment_method || '',
+          due_date: current.due_date || extracted.due_date || '',
+          discount: current.discount || extracted.discount || '0.00',
+          po_number: current.po_number || extracted.po_number || '',
+          place_of_supply: current.place_of_supply || extracted.place_of_supply || '',
+          confidence: current.confidence ?? extracted.confidence ?? null,
+          amount_paid: current.amount_paid || extracted.amount_paid || '',
+          amount_remaining: current.amount_remaining || extracted.amount_remaining || '',
+          shipping_amount: current.shipping_amount || extracted.shipping_amount || '',
+          order_number: current.order_number || extracted.order_number || '',
+          waybill_number: current.waybill_number || extracted.waybill_number || '',
+          phone: current.phone || extracted.phone || '',
+          email: current.email || extracted.email || '',
+          customer_name: current.customer_name || extracted.customer_name || '',
+          billing_address: current.billing_address || extracted.billing_address || '',
+          shipping_address: current.shipping_address || extracted.shipping_address || '',
+          items_count: current.items_count || extracted.items_count || '',
         };
 
         return { ...prev, [file.id]: next };
@@ -147,7 +192,6 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
   }, [files, startBackgroundOcr]);
 
   // Draft persistence refs
-  const draftSaveTimerRef = useRef<number | null>(null);
   const isSavingRef = useRef(false);
   const loadedRef = useRef(false);
   const [draftStatus, setDraftStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -157,7 +201,7 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
     if (loadedRef.current) return;
     loadedRef.current = true;
 
-    apiClient.get(`/api/staging/${batchId}/drafts`).then(async (res) => {
+    apiClient.get(`/api/staging/${batchId}/drafts`).then((res) => {
       const drafts = res.data?.drafts;
       if (!drafts || drafts.length === 0) return;
 
@@ -167,25 +211,21 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
 
       for (const draft of drafts) {
         const id = `draft_${draft.id}`;
-        let file: File;
-        let preview = '';
+        const filename = draft.image_path?.split('/').pop() || `receipt_${draft.id}.jpg`;
 
-        if (draft.image_url) {
-          try {
-            const imgResp = await fetch(`${API_BASE}${draft.image_url}`);
-            const blob = await imgResp.blob();
-            const filename = draft.image_path?.split('/').pop() || `receipt_${draft.id}.jpg`;
-            file = new File([blob], filename, { type: blob.type || 'image/jpeg' });
-            preview = URL.createObjectURL(file);
-          } catch {
-            file = new File([], `receipt_${draft.id}.jpg`, { type: 'image/jpeg' });
-          }
-        } else {
-          file = new File([], `receipt_${draft.id}.jpg`, { type: 'image/jpeg' });
+        // Create a lightweight File stub without downloading the image blob.
+        // The real file size comes from the backend so the UI can display it.
+        const file = new File([], filename, { type: 'image/jpeg' });
+        const actualSize = draft.file_size || 0;
+        if (actualSize > 0) {
+          Object.defineProperty(file, 'size', { value: actualSize, writable: false });
         }
 
+        // Use the direct static-served URL for the preview (no blob download needed).
+        const preview = draft.image_url ? `${API_BASE}${draft.image_url}` : '';
+
         // Keep hash format consistent with addFiles() dedupe logic.
-        const hash = `${file.name}_${file.size}`;
+        const hash = `${filename}_${actualSize}`;
         if (seenHashes.has(hash)) {
           continue;
         }
@@ -212,6 +252,26 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
           account_no: draft.account_no || '',
           ifsc: draft.ifsc || '',
           remarks: draft.remarks || '',
+          gstin: draft.gstin || '',
+          pan: draft.pan || '',
+          currency: draft.currency || '',
+          payment_method: draft.payment_method || '',
+          due_date: draft.due_date || '',
+          discount: draft.discount || '0.00',
+          po_number: draft.po_number || '',
+          place_of_supply: draft.place_of_supply || '',
+          confidence: draft.confidence !== undefined ? draft.confidence : null,
+          amount_paid: draft.amount_paid || '',
+          amount_remaining: draft.amount_remaining || '',
+          shipping_amount: draft.shipping_amount || '',
+          order_number: draft.order_number || '',
+          waybill_number: draft.waybill_number || '',
+          phone: draft.phone || '',
+          email: draft.email || '',
+          customer_name: draft.customer_name || '',
+          billing_address: draft.billing_address || '',
+          shipping_address: draft.shipping_address || '',
+          items_count: draft.items_count || '',
         };
       }
 
@@ -224,30 +284,54 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
   }, [batchId]);
 
   // Auto-save drafts
+  // Read from refs so callback identity stays stable across keystrokes.
+  // This prevents the debounce timer from resetting on every character.
   const saveDrafts = useCallback(() => {
-    if (isSavingRef.current || files.length === 0) return;
+    const currentFiles = filesRef.current;
+    const currentDataMap = receiptDataMapRef.current;
+    if (isSavingRef.current || currentFiles.length === 0) return;
     isSavingRef.current = true;
     setDraftStatus('saving');
 
-    const metadata = files.map(f => ({
+    const metadata = currentFiles.map(f => ({
       client_id: f.id,
-      vendor: receiptDataMap[f.id]?.vendor || '',
-      date: receiptDataMap[f.id]?.date || '',
-      invoice_no: receiptDataMap[f.id]?.invoice_no || '',
-      amount: receiptDataMap[f.id]?.amount || '0.00',
-      tax: receiptDataMap[f.id]?.tax || '0.00',
-      total: receiptDataMap[f.id]?.total || '0.00',
-      hostel_no: receiptDataMap[f.id]?.hostel_no || '',
-      account_no: receiptDataMap[f.id]?.account_no || '',
-      ifsc: receiptDataMap[f.id]?.ifsc || '',
-      remarks: receiptDataMap[f.id]?.remarks || '',
+      vendor: currentDataMap[f.id]?.vendor || '',
+      date: currentDataMap[f.id]?.date || '',
+      invoice_no: currentDataMap[f.id]?.invoice_no || '',
+      amount: currentDataMap[f.id]?.amount || '0.00',
+      tax: currentDataMap[f.id]?.tax || '0.00',
+      total: currentDataMap[f.id]?.total || '0.00',
+      hostel_no: currentDataMap[f.id]?.hostel_no || '',
+      account_no: currentDataMap[f.id]?.account_no || '',
+      ifsc: currentDataMap[f.id]?.ifsc || '',
+      remarks: currentDataMap[f.id]?.remarks || '',
+      gstin: currentDataMap[f.id]?.gstin || '',
+      pan: currentDataMap[f.id]?.pan || '',
+      currency: currentDataMap[f.id]?.currency || '',
+      payment_method: currentDataMap[f.id]?.payment_method || '',
+      due_date: currentDataMap[f.id]?.due_date || '',
+      discount: currentDataMap[f.id]?.discount || '0.00',
+      po_number: currentDataMap[f.id]?.po_number || '',
+      place_of_supply: currentDataMap[f.id]?.place_of_supply || '',
+      confidence: currentDataMap[f.id]?.confidence !== undefined ? currentDataMap[f.id]?.confidence : null,
+      amount_paid: currentDataMap[f.id]?.amount_paid || '',
+      amount_remaining: currentDataMap[f.id]?.amount_remaining || '',
+      shipping_amount: currentDataMap[f.id]?.shipping_amount || '',
+      order_number: currentDataMap[f.id]?.order_number || '',
+      waybill_number: currentDataMap[f.id]?.waybill_number || '',
+      phone: currentDataMap[f.id]?.phone || '',
+      email: currentDataMap[f.id]?.email || '',
+      customer_name: currentDataMap[f.id]?.customer_name || '',
+      billing_address: currentDataMap[f.id]?.billing_address || '',
+      shipping_address: currentDataMap[f.id]?.shipping_address || '',
+      items_count: currentDataMap[f.id]?.items_count || '',
       filename: f.file.name,
     }));
 
     const formData = new FormData();
     formData.append('metadata', JSON.stringify(metadata));
 
-    for (const f of files) {
+    for (const f of currentFiles) {
       if (f.file.size > 0) {
         formData.append('files', f.file, f.file.name);
       }
@@ -264,22 +348,25 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
     }).finally(() => {
       isSavingRef.current = false;
     });
-  }, [batchId, files, receiptDataMap]);
+  }, [batchId]);
 
+  // Debounced auto-save: fires 3s after last data change
+  const saveDraftsTimerRef = useRef<number | null>(null);
   useEffect(() => {
     if (files.length === 0) return;
-    if (draftSaveTimerRef.current) window.clearTimeout(draftSaveTimerRef.current);
-    draftSaveTimerRef.current = window.setTimeout(saveDrafts, 3000);
+    if (saveDraftsTimerRef.current) window.clearTimeout(saveDraftsTimerRef.current);
+    saveDraftsTimerRef.current = window.setTimeout(saveDrafts, 3000);
     return () => {
-      if (draftSaveTimerRef.current) window.clearTimeout(draftSaveTimerRef.current);
+      if (saveDraftsTimerRef.current) window.clearTimeout(saveDraftsTimerRef.current);
     };
   }, [files, receiptDataMap, saveDrafts]);
 
+  // Save on unmount
   useEffect(() => {
     return () => {
-      if (files.length > 0) saveDrafts();
+      if (filesRef.current.length > 0) saveDrafts();
     };
-  }, [files, saveDrafts]);
+  }, [saveDrafts]);
 
   useEffect(() => {
     if (feedback.length === 0) return;

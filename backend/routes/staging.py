@@ -114,11 +114,21 @@ async def save_drafts(
                 except (ValueError, TypeError):
                     return None
 
+            # Pack extra fields into a JSON string
+            extra_data = {}
+            for f in ["amount_paid", "amount_remaining", "shipping_amount", "order_number", "waybill_number", "phone", "email", "customer_name", "billing_address", "shipping_address", "items_count"]:
+                if f in entry:
+                    extra_data[f] = entry[f]
+            extra_fields_json = json.dumps(extra_data) if extra_data else None
+
             conn.execute(
                 """INSERT INTO staging_receipts
                    (batch_id, vendor, date, invoice_no, amount, tax, total,
-                    hostel_no, account_no, ifsc, remarks, status, image_path)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?)""",
+                    hostel_no, account_no, ifsc, remarks, status, image_path,
+                    gstin, pan, currency, payment_method, due_date, discount,
+                    po_number, place_of_supply, extra_fields, confidence)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?,
+                           ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     batch_id,
                     entry.get("vendor", ""),
@@ -132,6 +142,16 @@ async def save_drafts(
                     entry.get("ifsc", ""),
                     entry.get("remarks", ""),
                     image_path,
+                    entry.get("gstin") or None,
+                    entry.get("pan") or None,
+                    entry.get("currency") or None,
+                    entry.get("payment_method") or None,
+                    entry.get("due_date") or None,
+                    safe_float(entry.get("discount")),
+                    entry.get("po_number") or None,
+                    entry.get("place_of_supply") or None,
+                    extra_fields_json,
+                    safe_float(entry.get("confidence")),
                 ),
             )
             saved += 1
@@ -151,7 +171,9 @@ def load_drafts(batch_id: int):
     with get_db() as conn:
         rows = conn.execute(
             """SELECT id, vendor, date, invoice_no, amount, tax, total,
-                      hostel_no, account_no, ifsc, remarks, status, image_path
+                      hostel_no, account_no, ifsc, remarks, status, image_path,
+                      gstin, pan, currency, payment_method, due_date, discount,
+                      po_number, place_of_supply, extra_fields, confidence
                FROM staging_receipts
                WHERE batch_id = ?
                ORDER BY id""",
@@ -164,7 +186,25 @@ def load_drafts(batch_id: int):
         # Build full URL for the frontend (served via /data static mount)
         image_url = f"/data/{image_path}" if image_path else ""
 
-        drafts.append({
+        # Get actual file size from disk so frontend doesn't need to download the blob
+        file_size = 0
+        if image_path:
+            abs_img = DATA_DIR / image_path
+            if abs_img.exists():
+                try:
+                    file_size = abs_img.stat().st_size
+                except OSError:
+                    pass
+
+        # Unpack extra fields JSON flatly
+        extra_dict = {}
+        if row["extra_fields"]:
+            try:
+                extra_dict = json.loads(row["extra_fields"])
+            except Exception:
+                pass
+
+        draft = {
             "id": row["id"],
             "vendor": row["vendor"] or "",
             "date": row["date"] or "",
@@ -179,7 +219,23 @@ def load_drafts(batch_id: int):
             "status": row["status"] or "draft",
             "image_path": image_path,
             "image_url": image_url,
-        })
+            "file_size": file_size,
+            "gstin": row["gstin"] or "",
+            "pan": row["pan"] or "",
+            "currency": row["currency"] or "",
+            "payment_method": row["payment_method"] or "",
+            "due_date": row["due_date"] or "",
+            "discount": f"{row['discount']:.2f}" if row["discount"] else "0.00",
+            "po_number": row["po_number"] or "",
+            "place_of_supply": row["place_of_supply"] or "",
+            "confidence": row["confidence"] if row["confidence"] is not None else None,
+        }
+
+        # Add the 11 extra fields
+        for f in ["amount_paid", "amount_remaining", "shipping_amount", "order_number", "waybill_number", "phone", "email", "customer_name", "billing_address", "shipping_address", "items_count"]:
+            draft[f] = extra_dict.get(f) or ""
+
+        drafts.append(draft)
 
     return {"batch_id": batch_id, "drafts": drafts, "count": len(drafts)}
 

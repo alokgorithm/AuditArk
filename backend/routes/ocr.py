@@ -1,5 +1,6 @@
 """OCR scanning endpoint — accepts a single image, returns extracted fields."""
 
+import re
 import shutil
 import tempfile
 from datetime import datetime
@@ -8,47 +9,97 @@ from pathlib import Path
 from fastapi import APIRouter, File, UploadFile, HTTPException
 
 from services.ocr_service import process_receipt_image
+from database.connection import get_db
+from services.settings_service import get_field_config
 
 router = APIRouter(prefix="/api/ocr", tags=["ocr"])
 
 
 def _normalize_date_for_input(raw_date: str) -> str:
-    """Normalize OCR date text to YYYY-MM-DD for HTML date input fields."""
+    """Normalize OCR date text to YYYY-MM-DD for HTML date input fields.
+
+    Handles a wide variety of OCR output formats including:
+    - DD/MM/YYYY, DD-MM-YYYY, DD.MM.YYYY (and 2-digit year variants)
+    - DD MMM YYYY, DD-MMM-YYYY, DD/MMM/YYYY (month abbreviations)
+    - MMM DD, YYYY (US format with month names)
+    - YYYY-MM-DD (ISO format)
+    - Extra whitespace, commas, and OCR noise
+    """
     if not raw_date:
         return ""
 
-    text = " ".join(str(raw_date).strip().replace(",", " ").split())
+    # Clean up OCR noise: collapse whitespace, strip commas between day and year
+    text = str(raw_date).strip()
+    # Remove stray commas inside date (e.g. "May 21, 2026" → "May 21 2026")
+    text = text.replace(",", " ")
+    # Collapse multiple spaces
+    text = " ".join(text.split())
     if not text:
         return ""
 
-    # Already in ISO format.
+    # Already in ISO format
     try:
         return datetime.strptime(text, "%Y-%m-%d").strftime("%Y-%m-%d")
     except ValueError:
         pass
 
     candidates = [
-        "%d/%m/%Y",
-        "%d/%m/%y",
-        "%d-%m-%Y",
-        "%d-%m-%y",
-        "%d.%m.%Y",
-        "%d.%m.%y",
-        "%d %b %Y",
-        "%d %B %Y",
-        "%d %b %y",
-        "%d %B %y",
-        "%b %d %Y",
-        "%B %d %Y",
-        "%b %d %y",
-        "%B %d %y",
+        # DD/MM/YYYY family
+        "%d/%m/%Y", "%d/%m/%y",
+        "%d-%m-%Y", "%d-%m-%y",
+        "%d.%m.%Y", "%d.%m.%y",
+
+        # DD MMM YYYY family (month abbreviations)
+        "%d %b %Y", "%d %B %Y",
+        "%d %b %y", "%d %B %y",
+        "%d-%b-%Y", "%d-%b-%y",
+        "%d/%b/%Y", "%d/%b/%y",
+        "%d.%b.%Y", "%d.%b.%y",
+
+        # MMM DD YYYY family (US-style with month name first)
+        "%b %d %Y", "%B %d %Y",
+        "%b %d %y", "%B %d %y",
+        "%b-%d-%Y", "%b-%d-%y",
+
+        # YYYY-MM-DD / YYYY/MM/DD (ISO variants)
+        "%Y/%m/%d", "%Y.%m.%d",
+
+        # MM/DD/YYYY (US numeric — tried last to avoid DD/MM ambiguity)
+        "%m/%d/%Y", "%m/%d/%y",
+        "%m-%d-%Y", "%m-%d-%y",
+
+        # DD MM YYYY (space-separated, common OCR output)
+        "%d %m %Y", "%d %m %y",
     ]
 
     for fmt in candidates:
         try:
-            return datetime.strptime(text, fmt).strftime("%Y-%m-%d")
+            parsed = datetime.strptime(text, fmt)
+            # Sanity check: reject dates with year < 1990 or > 2100
+            if 1990 <= parsed.year <= 2100:
+                return parsed.strftime("%Y-%m-%d")
         except ValueError:
             continue
+
+    # Last resort: try regex to extract a date-like substring from noisy text
+    # e.g. "Invoice Date: 21/05/2026 some other text"
+    date_match = re.search(r"(\d{1,2})\s*[/.\-]\s*(\d{1,2})\s*[/.\-]\s*(\d{2,4})", text)
+    if date_match:
+        d, m, y = date_match.group(1), date_match.group(2), date_match.group(3)
+        try:
+            if len(y) == 2:
+                y = "20" + y
+            parsed = datetime(int(y), int(m), int(d))
+            if 1990 <= parsed.year <= 2100:
+                return parsed.strftime("%Y-%m-%d")
+        except (ValueError, TypeError):
+            # Try swapped DD/MM
+            try:
+                parsed = datetime(int(y), int(d), int(m))
+                if 1990 <= parsed.year <= 2100:
+                    return parsed.strftime("%Y-%m-%d")
+            except (ValueError, TypeError):
+                pass
 
     # If we cannot confidently parse it, keep it blank instead of showing an invalid date.
     return ""
@@ -65,6 +116,11 @@ async def scan_receipt(file: UploadFile = File(...)):
     if file.content_type not in allowed:
         raise HTTPException(status_code=400, detail=f"Unsupported file type: {file.content_type}")
 
+    # Read active fields from settings
+    with get_db() as conn:
+        field_config = get_field_config(conn)
+    active_fields = field_config.get("active_fields", None)
+
     # Write to a temp file for the OCR engine (needs a file path)
     suffix = Path(file.filename or "img.jpg").suffix or ".jpg"
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
@@ -72,7 +128,7 @@ async def scan_receipt(file: UploadFile = File(...)):
         tmp_path = tmp.name
 
     try:
-        fields = process_receipt_image(tmp_path)
+        fields = process_receipt_image(tmp_path, fields=active_fields)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"OCR failed: {str(e)}")
     finally:
@@ -82,8 +138,9 @@ async def scan_receipt(file: UploadFile = File(...)):
     category = fields.get("category")
     remarks = f"[Auto] {category}" if category else ""
     normalized_date = _normalize_date_for_input(fields.get("date") or "")
+    normalized_due_date = _normalize_date_for_input(fields.get("due_date") or "")
 
-    return {
+    result = {
         "vendor": fields.get("vendor_name") or "",
         "invoice_no": fields.get("invoice_number") or "",
         "date": normalized_date,
@@ -95,4 +152,28 @@ async def scan_receipt(file: UploadFile = File(...)):
         "ifsc": fields.get("ifsc_code") or "",
         "remarks": remarks,
         "ocr_line_count": fields.get("ocr_line_count", 0),
+        "confidence": fields.get("confidence") or 0.0,
+        # New fields
+        "gstin": fields.get("gstin") or "",
+        "pan": fields.get("pan") or "",
+        "currency": fields.get("currency") or "",
+        "payment_method": fields.get("payment_method") or "",
+        "due_date": normalized_due_date,
+        "discount": fields.get("discount") or "0.00",
+        "po_number": fields.get("po_number") or "",
+        "place_of_supply": fields.get("place_of_supply") or "",
+        # Extra fields
+        "amount_paid": fields.get("amount_paid") or "0.00",
+        "amount_remaining": fields.get("amount_remaining") or "0.00",
+        "shipping_amount": fields.get("shipping_amount") or "0.00",
+        "order_number": fields.get("order_number") or "",
+        "waybill_number": fields.get("waybill_number") or "",
+        "phone": fields.get("phone") or "",
+        "email": fields.get("email") or "",
+        "customer_name": fields.get("customer_name") or "",
+        "billing_address": fields.get("billing_address") or "",
+        "shipping_address": fields.get("shipping_address") or "",
+        "items_count": str(fields.get("items_count")) if fields.get("items_count") is not None else "",
     }
+
+    return result
