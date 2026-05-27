@@ -324,4 +324,5 @@ prd_utf8.txt              Product requirements source document
 
 ## License
 
-Proprietary / Closed Source.
+Proprietary and Confidential. See [LICENSE](file:///d:/DEV/Reciept_handler/LICENSE) for the full licensing terms. Any unauthorized copying, distribution, or modification of this project is strictly prohibited. All rights reserved.
+
