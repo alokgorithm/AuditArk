@@ -17,6 +17,7 @@ if sys.platform == "win32" and getattr(sys, "frozen", False):
             os.environ["PATH"] = _ort_capi + os.pathsep + os.environ.get("PATH", "")
 
 import hmac
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -29,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from config import HOST, PORT, DATA_DIR, API_TOKEN, CORS_ORIGINS, CORS_ORIGIN_REGEX, ALLOWED_HOSTS
 from database.init_db import init_db
+from services.backup_service import auto_backup_if_due
 from routes.batches import router as batches_router
 from routes.receipts import router as receipts_router
 from routes.vendors import router as vendors_router
@@ -38,6 +40,7 @@ from routes.staging import router as staging_router
 from routes.ocr import router as ocr_router
 from routes.settings import router as settings_router
 from routes.templates import router as templates_router
+from routes.backups import router as backups_router
 
 
 # Track startup readiness
@@ -50,7 +53,16 @@ async def lifespan(app: FastAPI):
     global _db_ready
     init_db()
     _db_ready = True
+    # Daily automatic backup, in the background so startup isn't delayed.
+    threading.Thread(target=_auto_backup, daemon=True).start()
     yield
+
+
+def _auto_backup():
+    try:
+        auto_backup_if_due()
+    except Exception as e:
+        print(f"Automatic backup failed: {e}", file=sys.stderr)
 
 
 app = FastAPI(
@@ -98,6 +110,7 @@ app.include_router(staging_router)
 app.include_router(ocr_router)
 app.include_router(settings_router)
 app.include_router(templates_router)
+app.include_router(backups_router)
 
 # Serve uploaded receipt images as static files
 # Only mount if DATA_DIR exists (it should, config.py creates it)

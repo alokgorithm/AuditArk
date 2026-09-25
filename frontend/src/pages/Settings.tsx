@@ -8,6 +8,7 @@ import { useFieldConfig, useAvailableFields, usePresets, useUpdateFieldConfig, u
 import type { FieldConfig } from '../types';
 import { useToast } from '../hooks/useToast';
 import { useTemplates, useDefaultTemplate, useSetDefaultTemplate } from '../hooks/useTemplates';
+import BackupPanel from '../components/BackupPanel';
 
 const PRESET_ICONS: Record<string, typeof Zap> = {
   basic_invoice: FileText,
@@ -415,6 +416,8 @@ export default function Settings() {
           )}
         </div>
       </div>
+
+      <BackupPanel />
     </div>
   );
 }
