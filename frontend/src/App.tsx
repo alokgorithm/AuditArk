@@ -11,6 +11,8 @@ import VendorPage from './pages/VendorPage';
 import Reports from './pages/Reports';
 import Exports from './pages/Exports';
 import Settings from './pages/Settings';
+import TemplateManager from './pages/TemplateManager';
+import TemplateBuilder from './pages/TemplateBuilder';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -46,6 +48,9 @@ export default function App() {
               <Route path="receipts/:id" element={<ReceiptDetail />} />
               <Route path="vendors" element={<VendorPage />} />
               <Route path="reports" element={<Reports />} />
+              <Route path="templates" element={<TemplateManager />} />
+              <Route path="templates/new" element={<TemplateBuilder />} />
+              <Route path="templates/:id/edit" element={<TemplateBuilder />} />
               <Route path="exports" element={<Exports />} />
               <Route path="settings" element={<Settings />} />
             </Route>

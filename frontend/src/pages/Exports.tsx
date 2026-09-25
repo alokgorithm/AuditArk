@@ -3,16 +3,19 @@ import { FilterBar } from '../components/FilterBar';
 import type { FilterState } from '../components/FilterBar';
 import { useReceipts } from '../hooks/useReceipts';
 import type { ReceiptQueryParams } from '../hooks/useReceipts';
-import { FileSpreadsheet, FileText } from 'lucide-react';
+import { FileSpreadsheet, FileText, Download, Sparkles } from 'lucide-react';
 import { apiClient } from '../api/client';
 import { formatCurrency } from '../utils/formatters';
 import { useModal } from '../components/modal/useModal';
+import ExportFlowModal from '../components/ExportFlowModal';
 
 export default function Exports() {
   const [filters, setFilters] = useState<FilterState>({});
   const [pdfReportType, setPdfReportType] = useState<string>('monthly');
+  const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
   const { data, isLoading } = useReceipts(filters as ReceiptQueryParams);
   const { openConfirm } = useModal();
+
 
   const grandTotal = data?.receipts?.reduce((sum, r) => sum + (r.total || 0), 0) || 0;
 
@@ -83,6 +86,33 @@ export default function Exports() {
         )}
 
         <div className="pt-6 border-t border-slate-100 space-y-6">
+          {/* Template-Driven Custom Export Wizard */}
+          <div className="flex flex-col md:flex-row items-start md:items-center justify-between bg-gradient-to-r from-[#F2F7FB] to-white border-2 border-[#1F4E79]/20 p-6 rounded-2xl shadow-sm relative overflow-hidden">
+            <div className="absolute right-0 top-0 h-full w-1/3 bg-radial-gradient from-transparent to-[#1F4E79]/5 pointer-events-none" />
+            <div className="flex-1 pr-4 mb-4 md:mb-0">
+              <div className="flex items-center gap-2 text-[#1F4E79]">
+                <Sparkles size={16} className="animate-pulse" />
+                <span className="font-extrabold text-[#1F4E79] uppercase tracking-wider text-[10px]">V3.0 Smart Engine</span>
+              </div>
+              <h3 className="font-bold text-slate-800 text-lg mt-1">Template-Driven Custom Export</h3>
+              <p className="text-xs text-slate-500 mt-1 max-w-xl">
+                Configure visually designed templates with background watermarks, custom header styling, bottom signatures, and select dynamic table columns. Export to styled PDFs or high-fidelity Excel workbooks with sum formulas.
+              </p>
+            </div>
+            <button
+              onClick={() => setIsExportModalOpen(true)}
+              disabled={isLoading || data?.count === 0}
+              className="flex items-center space-x-2 bg-[#1F4E79] text-white px-6 py-3.5 rounded-xl font-bold hover:bg-[#163b5c] disabled:opacity-50 transition-all shadow-md hover:shadow-lg hover:scale-[1.02] active:scale-[0.98] shrink-0"
+            >
+              <Download size={18} />
+              <span>Launch Export Wizard</span>
+            </button>
+          </div>
+
+          <div className="border-t border-slate-100 pt-6">
+            <h4 className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-4">Legacy Export Actions</h4>
+          </div>
+
           {/* Excel — always available */}
           <div className="flex items-center justify-between bg-emerald-50 border border-emerald-200 p-5 rounded-xl">
             <div>
@@ -137,6 +167,11 @@ export default function Exports() {
           </div>
         </div>
       </div>
+      <ExportFlowModal
+        isOpen={isExportModalOpen}
+        onClose={() => setIsExportModalOpen(false)}
+        filters={filters}
+      />
     </div>
   );
 }

@@ -8,11 +8,13 @@ import { ImageStrip } from '../components/ImageStrip';
 import { DataTable } from '../components/DataTable';
 import { formatCurrency, formatDate } from '../utils/formatters';
 import type { Receipt } from '../types';
-import { FileSpreadsheet, FileText, Trash2, ArrowLeft } from 'lucide-react';
+import { FileSpreadsheet, FileText, Trash2, ArrowLeft, Download } from 'lucide-react';
 import { apiClient } from '../api/client';
 import { useModal } from '../components/modal/useModal';
 import { useFieldConfig } from '../hooks/useSettings';
 import AccuracyPill from '../components/AccuracyPill';
+import ExportFlowModal from '../components/ExportFlowModal';
+
 
 const COLUMN_META: Record<string, { header: string; sortable?: boolean; render?: (r: Receipt) => React.ReactNode }> = {
   date: { header: 'Date', sortable: true, render: (r) => formatDate(r.date) },
@@ -74,6 +76,7 @@ export default function ReceiptBrowser() {
     batchIdParam ? { batch_id: Number(batchIdParam) } : {}
   );
   const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const { data, isLoading } = useReceipts(filters as ReceiptQueryParams);
   const bulkDelete = useBulkDelete();
   const navigate = useNavigate();
@@ -260,18 +263,25 @@ export default function ReceiptBrowser() {
         onClear={() => setFilters(batchIdParam ? { batch_id: Number(batchIdParam) } : {})}
       >
         <button 
+          onClick={() => setIsExportModalOpen(true)}
+          className="flex items-center space-x-2 text-sm bg-[#1F4E79] text-white hover:bg-[#163b5c] px-4 py-2 rounded-lg font-bold transition-all shadow-sm hover:shadow-md hover:scale-[1.02] active:scale-[0.98] border border-transparent"
+        >
+          <Download size={16} />
+          <span>Customized Export</span>
+        </button>
+        <button 
           onClick={() => handleExport('excel')}
           className="flex items-center space-x-2 text-sm bg-emerald-50 text-emerald-700 hover:bg-emerald-100 px-4 py-2 rounded-lg font-medium transition-colors border border-emerald-200"
         >
           <FileSpreadsheet size={16} />
-          <span>Export Excel</span>
+          <span>Legacy Excel</span>
         </button>
         <button 
           onClick={() => handleExport('pdf')}
           className="flex items-center space-x-2 text-sm bg-red-50 text-red-700 hover:bg-red-100 px-4 py-2 rounded-lg font-medium transition-colors border border-red-200"
         >
           <FileText size={16} />
-          <span>Export PDF</span>
+          <span>Legacy PDF</span>
         </button>
       </FilterBar>
 
@@ -308,6 +318,11 @@ export default function ReceiptBrowser() {
         </div>
       </div>
       </div>
+      <ExportFlowModal
+        isOpen={isExportModalOpen}
+        onClose={() => setIsExportModalOpen(false)}
+        filters={filters}
+      />
     </div>
   );
 }

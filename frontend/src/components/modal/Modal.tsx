@@ -6,9 +6,10 @@ export type ModalProps = {
   isOpen: boolean;
   onClose: () => void;
   children: ReactNode;
+  size?: 'sm' | 'md' | 'lg' | 'xl';
 };
 
-const Modal = ({ isOpen, onClose, children }: ModalProps) => {
+const Modal = ({ isOpen, onClose, children, size = 'md' }: ModalProps) => {
   const [shouldRender, setShouldRender] = useState(isOpen);
 
   useEffect(() => {
@@ -38,6 +39,13 @@ const Modal = ({ isOpen, onClose, children }: ModalProps) => {
 
   if (!shouldRender) return null;
 
+  const sizeClasses = {
+    sm: 'max-w-md',
+    md: 'max-w-lg',
+    lg: 'max-w-3xl',
+    xl: 'max-w-5xl'
+  };
+
   return createPortal(
     <div
       className={`fixed inset-0 z-[1000] flex items-center justify-center bg-black/40 px-4 transition-opacity duration-180 ${
@@ -48,7 +56,7 @@ const Modal = ({ isOpen, onClose, children }: ModalProps) => {
       <div
         role="dialog"
         aria-modal="true"
-        className={`w-full max-w-lg rounded-2xl bg-white shadow-2xl transition-all duration-180 ${
+        className={`w-full ${sizeClasses[size]} rounded-2xl bg-white shadow-2xl transition-all duration-180 ${
           isOpen ? 'scale-100 opacity-100' : 'scale-95 opacity-0'
         }`}
         onMouseDown={(event) => event.stopPropagation()}

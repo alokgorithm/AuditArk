@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Outlet, NavLink } from 'react-router-dom';
-import { LayoutDashboard, Folder, Receipt, Users, BarChart3, Download, X, Globe, Mail, User, Settings } from 'lucide-react';
+import { LayoutDashboard, Folder, Receipt, Users, BarChart3, Download, X, Globe, Mail, User, Settings, FileStack } from 'lucide-react';
 import devPhoto from '../assets/dev_photo_no_bg.png';
 import appLogo from '../assets/app_logo.png';
 
@@ -13,6 +13,7 @@ export default function Layout() {
     { name: 'Receipts', path: '/receipts', icon: <Receipt size={20} /> },
     { name: 'Vendors', path: '/vendors', icon: <Users size={20} /> },
     { name: 'Reports', path: '/reports', icon: <BarChart3 size={20} /> },
+    { name: 'Templates', path: '/templates', icon: <FileStack size={20} /> },
     { name: 'Exports', path: '/exports', icon: <Download size={20} /> },
   ];
 

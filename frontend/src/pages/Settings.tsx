@@ -7,6 +7,7 @@ import {
 import { useFieldConfig, useAvailableFields, usePresets, useUpdateFieldConfig, useApplyPreset } from '../hooks/useSettings';
 import type { FieldConfig } from '../types';
 import { useToast } from '../hooks/useToast';
+import { useTemplates, useDefaultTemplate, useSetDefaultTemplate } from '../hooks/useTemplates';
 
 const PRESET_ICONS: Record<string, typeof Zap> = {
   basic_invoice: FileText,
@@ -71,6 +72,9 @@ export default function Settings() {
   const updateConfig = useUpdateFieldConfig();
   const applyPreset = useApplyPreset();
   const { addToast } = useToast();
+  const { data: templates = [] } = useTemplates();
+  const { data: defaultTemplate } = useDefaultTemplate();
+  const setDefaultTemplateMutation = useSetDefaultTemplate();
 
   const [localConfig, setLocalConfig] = useState<FieldConfig | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>('active_fields');
@@ -203,6 +207,46 @@ export default function Settings() {
           </div>
         </div>
       )}
+
+      {/* Default Template Configuration */}
+      <div className="bg-gradient-to-r from-[#F2F7FB] to-white border border-[#1F4E79]/15 rounded-xl p-5 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="flex-1">
+          <h3 className="font-bold text-slate-800 text-sm flex items-center gap-2">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#1F4E79]" />
+            Default Document Export Template
+          </h3>
+          <p className="text-xs text-slate-500 mt-1 max-w-xl">
+            Choose which visual template format is used by default when generating quick receipts and financial summary exports across the system.
+          </p>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <select
+            value={defaultTemplate?.id || ''}
+            onChange={async (e) => {
+              const val = e.target.value;
+              if (val) {
+                try {
+                  await setDefaultTemplateMutation.mutateAsync(Number(val));
+                  addToast('Default export template updated', 'success');
+                } catch {
+                  addToast('Failed to update default template', 'error');
+                }
+              }
+            }}
+            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 focus:border-[#1F4E79] focus:outline-none shadow-sm min-w-[220px]"
+          >
+            <option value="" disabled>Select default template...</option>
+            {templates.map((tpl) => (
+              <option key={tpl.id} value={tpl.id}>
+                {tpl.template_name} {tpl.is_system ? '(Built-in)' : ''}
+              </option>
+            ))}
+          </select>
+          {setDefaultTemplateMutation.isPending && (
+            <div className="animate-spin rounded-full h-4 w-4 border-b border-[#1F4E79] ml-1 shrink-0" />
+          )}
+        </div>
+      </div>
 
       {/* Main Config Area */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

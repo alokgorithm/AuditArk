@@ -188,3 +188,74 @@ export interface EditAuditRecord {
   new_value: string | null;
   edited_at: string;
 }
+
+export interface TableColumnDef {
+  field: string;
+  label: string;
+  width_pct: number;
+  align: 'left' | 'center' | 'right';
+  format: 'text' | 'date' | 'currency' | 'number';
+}
+
+export interface SignatureBlock {
+  role: string;
+  label: string;
+  position: 'left' | 'center' | 'right';
+  required: boolean;
+}
+
+export interface ExportTemplate {
+  id: number;
+  template_name: string;
+  template_type: 'pdf' | 'excel' | 'both';
+  
+  logo_path?: string | null;
+  logo_position?: 'top-left' | 'top-center' | 'top-right' | null;
+  header_text?: string | null;
+  sub_header?: string | null;
+  header_alignment?: 'left' | 'center' | 'right' | null;
+  header_height: number;
+  header_show_line: number; // 0 or 1
+  
+  watermark_type: 'none' | 'text' | 'image';
+  watermark_text?: string | null;
+  watermark_image_path?: string | null;
+  watermark_opacity: number;
+  watermark_rotation: number;
+  
+  certification_text?: string | null;
+  certification_position: 'before_table' | 'after_table' | 'bottom';
+  
+  footer_text?: string | null;
+  footer_page_numbers: number; // 0 or 1
+  footer_alignment: 'left' | 'center' | 'right';
+  footer_height: number;
+  
+  table_columns_json: string; // serialized JSON array of TableColumnDef
+  show_row_numbers: number; // 0 or 1
+  signatures_json: string; // serialized JSON array of SignatureBlock
+  
+  primary_color: string;
+  font_family: string;
+  font_size: number;
+  
+  logo_layout?: 'stacked' | 'parallel';
+  logo_width?: number;
+  is_double_page?: number; // 0 or 1
+  
+  is_default: number; // 0 or 1
+  is_system: number; // 0 or 1
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ExportHistory {
+  id: number;
+  template_id?: number | null;
+  export_format: 'pdf' | 'excel';
+  filters_json?: string | null;
+  receipt_count?: number | null;
+  file_path?: string | null;
+  exported_at: string;
+}
+

@@ -23,6 +23,9 @@ def init_db():
         # Seed default settings if not present
         _seed_default_settings(conn)
 
+        # Seed system templates if not present
+        _seed_system_templates(conn)
+
     print("Database initialized.")
 
 
@@ -255,4 +258,81 @@ def _run_migrations(conn):
         if cursor.rowcount > 0:
             print(f"  Migration: cleared {cursor.rowcount} corrupt empty-bytes image hashes")
 
+    # --- export_templates table migrations for logo layouts and double page ---
+    templates_exists = conn.execute(
+        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='export_templates'"
+    ).fetchone()[0]
+
+    if templates_exists:
+        tpl_cols = {row[1] for row in conn.execute("PRAGMA table_info(export_templates)").fetchall()}
+        if "logo_layout" not in tpl_cols:
+            conn.execute("ALTER TABLE export_templates ADD COLUMN logo_layout TEXT DEFAULT 'stacked'")
+            print("  Migration: added 'logo_layout' column to export_templates")
+        if "logo_width" not in tpl_cols:
+            conn.execute("ALTER TABLE export_templates ADD COLUMN logo_width INTEGER DEFAULT 80")
+            print("  Migration: added 'logo_width' column to export_templates")
+        if "is_double_page" not in tpl_cols:
+            conn.execute("ALTER TABLE export_templates ADD COLUMN is_double_page INTEGER DEFAULT 0")
+            print("  Migration: added 'is_double_page' column to export_templates")
+
     conn.commit()
+
+
+def _seed_system_templates(conn):
+    """Insert default system templates if not already set."""
+    row = conn.execute("SELECT count(*) FROM export_templates").fetchone()
+    if row and row[0] == 0:
+        from database.seed_templates import SYSTEM_TEMPLATES
+        for tpl in SYSTEM_TEMPLATES:
+            conn.execute(
+                """
+                INSERT INTO export_templates (
+                    template_name, template_type, logo_path, logo_position,
+                    header_text, sub_header, header_alignment, header_height, header_show_line,
+                    watermark_type, watermark_text, watermark_image_path, watermark_opacity, watermark_rotation,
+                    certification_text, certification_position,
+                    footer_text, footer_page_numbers, footer_alignment, footer_height,
+                    table_columns_json, show_row_numbers, signatures_json,
+                    primary_color, font_family, font_size, is_default, is_system,
+                    logo_layout, logo_width, is_double_page
+                ) VALUES (
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                )
+                """,
+                (
+                    tpl["template_name"],
+                    tpl["template_type"],
+                    tpl["logo_path"],
+                    tpl["logo_position"],
+                    tpl["header_text"],
+                    tpl["sub_header"],
+                    tpl["header_alignment"],
+                    tpl["header_height"],
+                    tpl["header_show_line"],
+                    tpl["watermark_type"],
+                    tpl["watermark_text"],
+                    tpl["watermark_image_path"],
+                    tpl["watermark_opacity"],
+                    tpl["watermark_rotation"],
+                    tpl["certification_text"],
+                    tpl["certification_position"],
+                    tpl["footer_text"],
+                    tpl["footer_page_numbers"],
+                    tpl["footer_alignment"],
+                    tpl["footer_height"],
+                    tpl["table_columns_json"],
+                    tpl["show_row_numbers"],
+                    tpl["signatures_json"],
+                    tpl["primary_color"],
+                    tpl["font_family"],
+                    tpl["font_size"],
+                    tpl["is_default"],
+                    tpl["is_system"],
+                    tpl.get("logo_layout", "stacked"),
+                    tpl.get("logo_width", 80),
+                    tpl.get("is_double_page", 0)
+                )
+            )
+        conn.commit()
+        print("  Seeded default system templates.")
+

@@ -1,0 +1,217 @@
+"""API endpoints for export templates management."""
+
+import os
+import shutil
+from pathlib import Path
+from typing import List
+from fastapi import APIRouter, HTTPException, File, UploadFile, Depends
+
+from config import DATA_DIR
+from database.connection import get_db
+from models.schemas import TemplateCreate, TemplateUpdate, TemplateResponse
+import services.template_service as service
+
+router = APIRouter(prefix="/api/templates", tags=["templates"])
+
+# Ensure logos directory exists inside DATA_DIR
+LOGOS_DIR = Path(DATA_DIR) / "logos"
+LOGOS_DIR.mkdir(parents=True, exist_ok=True)
+
+@router.get("", response_model=List[TemplateResponse])
+def get_templates():
+    """List all available templates."""
+    with get_db() as conn:
+        return service.list_templates(conn)
+
+@router.post("", response_model=TemplateResponse)
+def create_template(tpl: TemplateCreate):
+    """Create a new template."""
+    with get_db() as conn:
+        try:
+            return service.create_template(conn, tpl.model_dump())
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+@router.get("/default", response_model=TemplateResponse)
+def get_default_template():
+    """Get the current default export template."""
+    with get_db() as conn:
+        default_tpl = service.get_default_template(conn)
+        if not default_tpl:
+            raise HTTPException(status_code=404, detail="No templates found.")
+        return default_tpl
+
+@router.get("/{template_id}", response_model=TemplateResponse)
+def get_template(template_id: int):
+    """Get a single template by ID."""
+    with get_db() as conn:
+        tpl = service.get_template(conn, template_id)
+        if not tpl:
+            raise HTTPException(status_code=404, detail=f"Template with ID {template_id} not found.")
+        return tpl
+
+@router.put("/{template_id}", response_model=TemplateResponse)
+def update_template(template_id: int, tpl: TemplateUpdate):
+    """Update an existing template."""
+    with get_db() as conn:
+        try:
+            updated = service.update_template(conn, template_id, tpl.model_dump(exclude_unset=True))
+            if not updated:
+                raise HTTPException(status_code=404, detail=f"Template with ID {template_id} not found.")
+            return updated
+        except ValueError as ve:
+            raise HTTPException(status_code=403, detail=str(ve))
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+@router.delete("/{template_id}")
+def delete_template(template_id: int):
+    """Delete a template by ID."""
+    with get_db() as conn:
+        try:
+            success = service.delete_template(conn, template_id)
+            if not success:
+                raise HTTPException(status_code=404, detail=f"Template with ID {template_id} not found.")
+            return {"status": "ok", "message": "Template deleted successfully."}
+        except ValueError as ve:
+            raise HTTPException(status_code=403, detail=str(ve))
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+@router.post("/{template_id}/duplicate", response_model=TemplateResponse)
+def duplicate_template(template_id: int):
+    """Clone an existing template."""
+    with get_db() as conn:
+        tpl = service.duplicate_template(conn, template_id)
+        if not tpl:
+            raise HTTPException(status_code=404, detail=f"Template with ID {template_id} not found.")
+        return tpl
+
+@router.post("/{template_id}/set-default", response_model=TemplateResponse)
+def set_default_template(template_id: int):
+    """Set template as system-wide default."""
+    with get_db() as conn:
+        tpl = service.set_default_template(conn, template_id)
+        if not tpl:
+            raise HTTPException(status_code=404, detail=f"Template with ID {template_id} not found.")
+        return tpl
+
+@router.post("/upload-logo")
+async def upload_logo(file: UploadFile = File(...)):
+    """Upload a logo image to be used in export templates."""
+    # Ensure extension is valid image format
+    ext = os.path.splitext(file.filename)[1].lower()
+    if ext not in [".png", ".jpg", ".jpeg", ".gif", ".webp"]:
+        raise HTTPException(status_code=400, detail="Only standard image files are allowed.")
+        
+    # Safe filename generation to prevent directory traversal
+    import uuid
+    safe_filename = f"{uuid.uuid4().hex}{ext}"
+    dest_path = LOGOS_DIR / safe_filename
+    
+    try:
+        with dest_path.open("wb") as buffer:
+            shutil.copyfileobj(file.file, buffer)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to save logo: {str(e)}")
+        
+    # Relative URL that Taf/React frontend can resolve and backend can locate
+    logo_url = f"/data/logos/{safe_filename}"
+    return {"status": "ok", "logo_url": logo_url}
+
+@router.post("/preview")
+def preview_template(tpl: TemplateCreate):
+    """Generate a dynamic PDF preview of a template layout with sample data."""
+    from datetime import datetime
+    from fastapi.responses import StreamingResponse
+    from services.template_pdf_renderer import TemplatePDFRenderer
+    from services.query_engine import query_receipts
+    
+    # Try to fetch up to 3 real receipts from the DB to make preview authentic
+    receipts = []
+    try:
+        with get_db() as conn:
+            _, db_receipts = query_receipts(conn)
+            receipts = db_receipts[:3]
+    except Exception:
+        pass
+        
+    # Standard realistic mock receipts to guarantee render if DB is empty
+    if not receipts:
+        receipts = [
+            {
+                "id": 1,
+                "vendor": "Ramesh Provision Store",
+                "invoice_no": "INV-2026-089",
+                "date": "2026-05-02",
+                "amount": 45200.00,
+                "tax": 2260.00,
+                "total": 47460.00,
+                "grand_total": 47460.00,
+                "total_tax": 2260.00,
+                "sub_total": 45200.00,
+                "category": "Provision",
+                "hostel_no": 7,
+                "gstin": "06AAAAA1111A1Z1",
+                "pan": "ABCDE1234F",
+                "place_of_supply": "Haryana"
+            },
+            {
+                "id": 2,
+                "vendor": "Sharma Milk Agency",
+                "invoice_no": "INV-2026-092",
+                "date": "2026-05-05",
+                "amount": 82500.00,
+                "tax": 0.00,
+                "total": 82500.00,
+                "grand_total": 82500.00,
+                "total_tax": 0.00,
+                "sub_total": 82500.00,
+                "category": "Dairy",
+                "hostel_no": 7,
+                "gstin": "06BBBBB2222B2Z2",
+                "pan": "FGHIJ5678K",
+                "place_of_supply": "Punjab"
+            },
+            {
+                "id": 3,
+                "vendor": "Aggarwal & Sons",
+                "invoice_no": "INV-10492",
+                "date": "2026-05-12",
+                "amount": 27120.00,
+                "tax": 1356.00,
+                "total": 28476.00,
+                "grand_total": 28476.00,
+                "total_tax": 1356.00,
+                "sub_total": 27120.00,
+                "category": "Groceries",
+                "hostel_no": 7,
+                "gstin": "06CCCCC3333C3Z3",
+                "pan": "LMNOP9012Q",
+                "place_of_supply": "Delhi"
+            }
+        ]
+        
+    # Build standard mock context values
+    mock_context = {
+        "batch_name": "May 2026 Vendor Ledger",
+        "total_receipts": str(len(receipts)),
+        "total_amount": sum(float(r.get("total") or r.get("grand_total") or 0.0) for r in receipts),
+        "total_tax": sum(float(r.get("tax") or r.get("total_tax") or 0.0) for r in receipts),
+        "current_date": datetime.now().strftime("%d-%b-%Y"),
+        "institution_name": "NIT Kurukshetra Mess Committee",
+        "hostel_number": "Hostel No. 7",
+        "batch_date_range": "02-May-2026 to 12-May-2026"
+    }
+    
+    try:
+        renderer = TemplatePDFRenderer(tpl.model_dump(), receipts, mock_context)
+        pdf_buf = renderer.render()
+        return StreamingResponse(
+            pdf_buf,
+            media_type="application/pdf",
+            headers={"Content-Disposition": "inline; filename=preview.pdf"}
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"PDF rendering failed: {str(e)}")
+

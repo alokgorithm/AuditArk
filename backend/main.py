@@ -32,6 +32,7 @@ from routes.exports import router as exports_router
 from routes.staging import router as staging_router
 from routes.ocr import router as ocr_router
 from routes.settings import router as settings_router
+from routes.templates import router as templates_router
 
 
 # Track startup readiness
@@ -69,6 +70,7 @@ app.include_router(exports_router)
 app.include_router(staging_router)
 app.include_router(ocr_router)
 app.include_router(settings_router)
+app.include_router(templates_router)
 
 # Serve uploaded receipt images as static files
 # Only mount if DATA_DIR exists (it should, config.py creates it)

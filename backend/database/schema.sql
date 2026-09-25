@@ -110,3 +110,74 @@ CREATE TABLE IF NOT EXISTS user_settings (
     value      TEXT NOT NULL,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS export_templates (
+    id                      INTEGER PRIMARY KEY AUTOINCREMENT,
+    template_name           TEXT NOT NULL,
+    template_type           TEXT NOT NULL DEFAULT 'both'
+                            CHECK(template_type IN ('pdf', 'excel', 'both')),
+
+    -- Header Section (Customizable)
+    logo_path               TEXT,
+    logo_position           TEXT DEFAULT 'top-left'
+                            CHECK(logo_position IN ('top-left','top-center','top-right')),
+    header_text             TEXT,
+    sub_header              TEXT,
+    header_alignment        TEXT DEFAULT 'center'
+                            CHECK(header_alignment IN ('left','center','right')),
+    header_height           INTEGER DEFAULT 60, -- Customizable header spacing
+    header_show_line        INTEGER DEFAULT 1,  -- Line decoration below header
+
+    -- Background Watermark Section
+    watermark_type          TEXT DEFAULT 'none' CHECK(watermark_type IN ('none', 'text', 'image')),
+    watermark_text          TEXT,
+    watermark_image_path    TEXT,
+    watermark_opacity       REAL DEFAULT 0.15,  -- Transparency level (0.0 to 1.0)
+    watermark_rotation      INTEGER DEFAULT 45, -- Angle of text watermark rotation (degrees)
+
+    -- Certification Block
+    certification_text      TEXT,
+    certification_position  TEXT DEFAULT 'before_table'
+                            CHECK(certification_position IN ('before_table','after_table','bottom')),
+
+    -- Footer (Customizable)
+    footer_text             TEXT,
+    footer_page_numbers     INTEGER DEFAULT 1,
+    footer_alignment        TEXT DEFAULT 'center'
+                            CHECK(footer_alignment IN ('left','center','right')),
+    footer_height           INTEGER DEFAULT 40, -- Customizable footer spacing
+
+    -- Table Configuration (JSON representing dynamic selected columns)
+    table_columns_json      TEXT NOT NULL, -- e.g., [{"field": "date", "label": "Date", "width_pct": 15, "align": "center", "format": "date"}]
+    show_row_numbers        INTEGER DEFAULT 1,
+
+    -- Signatures (JSON array)
+    signatures_json         TEXT DEFAULT '[]',
+
+    -- Theme / Styling
+    primary_color           TEXT DEFAULT '#1F4E79',
+    font_family             TEXT DEFAULT 'Helvetica',
+    font_size               INTEGER DEFAULT 11,
+
+    -- Custom layout columns
+    logo_layout             TEXT DEFAULT 'stacked' CHECK(logo_layout IN ('stacked', 'parallel')),
+    logo_width              INTEGER DEFAULT 80,
+    is_double_page          INTEGER DEFAULT 0,
+
+    -- Management
+    is_default              INTEGER DEFAULT 0,
+    is_system               INTEGER DEFAULT 0,
+    created_at              TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at              TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS export_history (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    template_id     INTEGER REFERENCES export_templates(id),
+    export_format   TEXT NOT NULL CHECK(export_format IN ('pdf', 'excel')),
+    filters_json    TEXT,
+    receipt_count   INTEGER,
+    file_path       TEXT,
+    exported_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
