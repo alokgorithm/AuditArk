@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { save } from '@tauri-apps/plugin-dialog';
 import { exists, writeFile } from '@tauri-apps/plugin-fs';
-import { apiClient } from '../api/client';
+import { apiClient, API_BASE, authHeaders } from '../api/client';
 import type { ReceiptFile } from '../hooks/useFileUpload';
 import { useExportSettings } from '../hooks/useExportSettings';
 import type { ReceiptData } from './PushBatchButton';
@@ -42,9 +42,9 @@ export async function exportData(batchId: number, data: ReceiptData[]) {
 }
 
 export async function exportPdfData(path: string, data: ReceiptData[]) {
-  const response = await fetch('http://127.0.0.1:8741/api/export/pdf', {
+  const response = await fetch(`${API_BASE}/api/export/pdf`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify({ path, data }),
   });
 

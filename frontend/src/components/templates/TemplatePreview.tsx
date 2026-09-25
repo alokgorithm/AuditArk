@@ -3,7 +3,7 @@ import type { ExportTemplate, TableColumnDef, SignatureBlock } from '../../types
 import { 
   FileText 
 } from 'lucide-react';
-import { API_BASE } from '../../api/client';
+import { API_BASE, withToken } from '../../api/client';
 
 const resolveImagePath = (path: string | null | undefined): string => {
   if (!path) return '';
@@ -12,7 +12,7 @@ const resolveImagePath = (path: string | null | undefined): string => {
   }
   const base = API_BASE.endsWith('/') ? API_BASE.slice(0, -1) : API_BASE;
   const p = path.startsWith('/') ? path : `/${path}`;
-  return `${base}${p}`;
+  return withToken(`${base}${p}`);
 };
 
 interface TemplatePreviewProps {

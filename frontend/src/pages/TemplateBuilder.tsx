@@ -26,14 +26,14 @@ import {
 import type { ExportTemplate, TableColumnDef, SignatureBlock } from '../types';
 import VariableAutocomplete from '../components/templates/VariableAutocomplete';
 import ColumnPicker from '../components/templates/ColumnPicker';
-import { API_BASE } from '../api/client';
+import { API_BASE, withToken } from '../api/client';
 
 const resolveImagePath = (path: string | null | undefined): string => {
   if (!path) return '';
   if (path.startsWith('http://') || path.startsWith('https://') || path.startsWith('data:image')) {
     return path;
   }
-  return `${API_BASE}${path}`;
+  return withToken(`${API_BASE}${path}`);
 };
 import SignatureDesigner from '../components/templates/SignatureDesigner';
 import TemplatePreview from '../components/templates/TemplatePreview';

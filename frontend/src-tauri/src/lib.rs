@@ -1,10 +1,29 @@
+/// Per-session secret shared with the backend. The backend rejects requests
+/// without it, so other programs and web pages can't use the local API.
+struct ApiToken(String);
+
+fn generate_api_token() -> String {
+    let mut bytes = [0u8; 32];
+    getrandom::getrandom(&mut bytes).expect("failed to generate API token");
+    bytes.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+#[tauri::command]
+fn get_api_token(token: tauri::State<ApiToken>) -> String {
+    token.0.clone()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let api_token = generate_api_token();
+
     tauri::Builder::default()
+        .manage(ApiToken(api_token.clone()))
+        .invoke_handler(tauri::generate_handler![get_api_token])
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
-        .setup(|app| {
+        .setup(move |app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(
                     tauri_plugin_log::Builder::default()
@@ -47,6 +66,7 @@ pub fn run() {
                 let mut cmd = Command::new(&backend_exe);
                 cmd.env("RPP_DATA_DIR", data_dir.to_str().unwrap_or(""))
                    .env("RPP_PORT", "8741")
+                   .env("RPP_API_TOKEN", &api_token)
                    .stdout(Stdio::piped())
                    .stderr(Stdio::piped());
 

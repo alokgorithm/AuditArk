@@ -17,8 +17,21 @@ def _ensure_batch_dir(batch_id: int) -> Path:
     return batch_dir
 
 
+def safe_filename(filename: str | None) -> str:
+    """Reduce a client-supplied filename to a bare name that stays inside its folder.
+
+    Strips any directory part (either slash style), so "../../x.exe" -> "x.exe".
+    Raises ValueError for names that are empty or only dots.
+    """
+    name = (filename or "").replace("\\", "/").split("/")[-1].strip()
+    if not name or set(name) == {"."} or ":" in name:
+        raise ValueError(f"Invalid filename: {filename!r}")
+    return name
+
+
 def _save_image(batch_id: int, filename: str, content: bytes) -> Path:
     batch_dir = _ensure_batch_dir(batch_id)
+    filename = safe_filename(filename)
     dest = batch_dir / filename
     counter = 1
     while dest.exists():

@@ -10,7 +10,7 @@ import {
   Clock, Trash2, ImageOff, AlertTriangle,
 } from 'lucide-react';
 
-import { API_BASE } from '../api/client';
+import { API_BASE, withToken } from '../api/client';
 import { useModal } from '../components/modal/useModal';
 import { useFieldConfig } from '../hooks/useSettings';
 import AccuracyPill from '../components/AccuracyPill';
@@ -139,7 +139,7 @@ function ImageViewer({ src }: { src: string | null }) {
           }}
         >
           <img
-            src={`${API_BASE}/data/${src}`}
+            src={withToken(`${API_BASE}/data/${src}`)}
             alt="Receipt"
             className="max-w-full max-h-full object-contain select-none"
             draggable={false}

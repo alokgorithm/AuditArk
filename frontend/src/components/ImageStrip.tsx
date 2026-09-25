@@ -1,7 +1,7 @@
 import { useRef, useEffect } from 'react';
 import { Loader2, Check, Lock, AlertCircle, Clock } from 'lucide-react';
 import type { Receipt } from '../types';
-import { API_BASE } from '../api/client';
+import { API_BASE, withToken } from '../api/client';
 
 const STATUS_STYLES: Record<string, { bg: string; border: string; icon: React.ReactNode }> = {
   pending:    { bg: 'bg-slate-200', border: 'border-slate-300', icon: <Clock size={12} className="text-slate-500" /> },
@@ -47,7 +47,7 @@ export function ImageStrip({ receipts, activeId, onSelect }: ImageStripProps) {
           >
             {r.image_path ? (
               <img
-                src={`${API_BASE}/data/${r.image_path}`}
+                src={withToken(`${API_BASE}/data/${r.image_path}`)}
                 alt={`#${r.id}`}
                 className="w-full h-full object-cover"
                 loading="lazy"

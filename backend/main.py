@@ -16,13 +16,18 @@ if sys.platform == "win32" and getattr(sys, "frozen", False):
             # Also add to PATH as fallback for older DLL resolution
             os.environ["PATH"] = _ort_capi + os.pathsep + os.environ.get("PATH", "")
 
-from fastapi import FastAPI
+import hmac
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 # Ensure backend package is on path for PyInstaller compatibility
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from config import HOST, PORT, DATA_DIR
+from config import HOST, PORT, DATA_DIR, API_TOKEN, CORS_ORIGINS, CORS_ORIGIN_REGEX, ALLOWED_HOSTS
 from database.init_db import init_db
 from routes.batches import router as batches_router
 from routes.receipts import router as receipts_router
@@ -39,28 +44,50 @@ from routes.templates import router as templates_router
 _db_ready = False
 
 
-app = FastAPI(
-    title="Receipt Processor Pro",
-    version="2.1.0",
-    description="Offline Financial Data & Reporting Engine",
-)
-
-
-@app.on_event("startup")
-def startup():
+@asynccontextmanager
+async def lifespan(app: FastAPI):
     """Initialize database on app startup."""
     global _db_ready
     init_db()
     _db_ready = True
+    yield
 
-# CORS — allow localhost origins for Tauri frontend
+
+app = FastAPI(
+    title="AuditArk",
+    version="2.1.0",
+    description="Offline Financial Data & Reporting Engine",
+    lifespan=lifespan,
+)
+
+
+# Middleware order: the last one added runs first.
+# TrustedHost (blocks DNS rebinding) -> CORS -> API token check.
+
+@app.middleware("http")
+async def require_api_token(request: Request, call_next):
+    """Reject requests that don't carry the per-session token from the desktop shell.
+
+    Header `X-API-Token` for API calls; `?token=` query param for URLs the
+    browser loads directly (<img src>, downloads).
+    """
+    if API_TOKEN and request.method != "OPTIONS" and request.url.path != "/api/health":
+        supplied = request.headers.get("x-api-token") or request.query_params.get("token") or ""
+        if not hmac.compare_digest(supplied.encode(), API_TOKEN.encode()):
+            return JSONResponse({"detail": "Unauthorized"}, status_code=401)
+    return await call_next(request)
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:*", "http://127.0.0.1:*", "tauri://localhost", "*"],
-    allow_credentials=True,
+    allow_origins=CORS_ORIGINS,
+    allow_origin_regex=CORS_ORIGIN_REGEX,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition"],
 )
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
 
 app.include_router(batches_router)
 app.include_router(receipts_router)

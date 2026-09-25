@@ -10,7 +10,7 @@ import StatusBadge from './StatusBadge';
 import { useSelection } from '../hooks/useSelection';
 import { useModal } from './modal/useModal';
 import { useToast } from '../hooks/useToast';
-import { apiClient, API_BASE } from '../api/client';
+import { apiClient, API_BASE, withToken } from '../api/client';
 
 const makeDraftData = (fileName: string): ReceiptData => ({
   vendor: fileName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '),
@@ -222,7 +222,7 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
         }
 
         // Use the direct static-served URL for the preview (no blob download needed).
-        const preview = draft.image_url ? `${API_BASE}${draft.image_url}` : '';
+        const preview = draft.image_url ? withToken(`${API_BASE}${draft.image_url}`) : '';
 
         // Keep hash format consistent with addFiles() dedupe logic.
         const hash = `${filename}_${actualSize}`;

@@ -39,6 +39,7 @@ Thumbs.db
 # Docs & AI Artifacts (DO NOT COMMIT)
 *.docx
 *.txt
+!requirements*.txt
 FRONTEND_PROMPT.md
 .claude/
 Rapidocrv2.py

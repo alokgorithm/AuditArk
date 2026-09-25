@@ -19,3 +19,32 @@ apiClient.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+
+// Per-session secret from the desktop shell. The backend rejects requests
+// without it. Empty in browser-only dev mode, where the backend doesn't check.
+let apiToken = '';
+
+export async function initApiToken(): Promise<void> {
+  if (!('__TAURI_INTERNALS__' in window)) return;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    apiToken = await invoke<string>('get_api_token');
+    apiClient.defaults.headers.common['X-API-Token'] = apiToken;
+  } catch (err) {
+    console.error('Failed to get API token from desktop shell', err);
+  }
+}
+
+/** Headers for requests made outside apiClient (e.g. raw fetch). */
+export function authHeaders(): Record<string, string> {
+  return apiToken ? { 'X-API-Token': apiToken } : {};
+}
+
+/**
+ * Append the token to a URL the webview loads directly (<img src>, downloads),
+ * where custom headers can't be sent.
+ */
+export function withToken(url: string): string {
+  if (!apiToken || !url) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(apiToken)}`;
+}

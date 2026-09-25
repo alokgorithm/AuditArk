@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, UploadFile, File, Form
 from config import DATA_DIR
 from database.connection import get_db
 from models.schemas import BatchCreate, BatchResponse
-from services.upload_service import process_uploaded_files, save_image
+from services.upload_service import process_uploaded_files, save_image, safe_filename
 from services.receipt_service import insert_receipt, compute_image_hash, check_duplicate
 
 router = APIRouter(prefix="/api/batches", tags=["batches"])
@@ -125,8 +125,11 @@ async def push_batch(
                     content = file_contents[fname]
                 else:
                     # Try to read the actual image file from the backend staging directory
-                    staging_file = STAGING_DIR / str(batch_id) / fname
-                    if staging_file.exists():
+                    try:
+                        staging_file = STAGING_DIR / str(batch_id) / safe_filename(fname)
+                    except ValueError:
+                        staging_file = None
+                    if staging_file is not None and staging_file.exists():
                         try:
                             content = staging_file.read_bytes()
                         except Exception as e:

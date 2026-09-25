@@ -16,7 +16,7 @@ import {
   Check,
   AlertCircle
 } from 'lucide-react';
-import { apiClient } from '../api/client';
+import { apiClient, withToken } from '../api/client';
 
 interface ExportFlowModalProps {
   isOpen: boolean;
@@ -109,7 +109,7 @@ export default function ExportFlowModal({ isOpen, onClose, filters }: ExportFlow
     }
 
     const downloadUrl = `${apiClient.defaults.baseURL || ''}${baseUrl}?${queryParams.toString()}`;
-    window.open(downloadUrl, '_blank');
+    window.open(withToken(downloadUrl), '_blank');
     onClose();
   };
 

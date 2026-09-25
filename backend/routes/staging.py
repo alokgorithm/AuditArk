@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from config import DATA_DIR
 from database.connection import get_db
+from services.upload_service import safe_filename
 
 router = APIRouter(prefix="/api/staging", tags=["staging"])
 
@@ -81,21 +82,25 @@ async def save_drafts(
 
         for entry in entries:
             filename = entry.get("filename", "")
+            try:
+                disk_name = safe_filename(filename) if filename else ""
+            except ValueError:
+                raise HTTPException(status_code=400, detail=f"Invalid filename: {filename!r}")
 
             # Save image if provided
             image_path = ""
             if filename and filename in file_map:
                 upload = file_map[filename]
-                dest = batch_dir / filename
+                dest = batch_dir / disk_name
                 with open(dest, "wb") as out:
                     shutil.copyfileobj(upload.file, out)
                     upload.file.seek(0)  # reset for potential re-use
-                image_path = f"staging/{batch_id}/{filename}"
+                image_path = f"staging/{batch_id}/{disk_name}"
             elif filename:
                 # Check if image already exists from previous save
-                existing = batch_dir / filename
+                existing = batch_dir / disk_name
                 if existing.exists():
-                    image_path = f"staging/{batch_id}/{filename}"
+                    image_path = f"staging/{batch_id}/{disk_name}"
 
             # Parse numeric fields safely
             def safe_float(val):

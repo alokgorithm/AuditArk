@@ -2,13 +2,14 @@
 
 import json
 from pathlib import Path
-from database.connection import get_db
+from database.connection import get_db, migrate_legacy_db
 
 SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
 
 
 def init_db():
     """Create all tables and indexes if they don't exist, then run migrations."""
+    migrate_legacy_db()
     schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
 
     with get_db() as conn:
