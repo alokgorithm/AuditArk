@@ -135,7 +135,7 @@ export default function BackendGate({ children }: BackendGateProps) {
               <p className="text-white/50 text-xs max-w-xs">
                 The engine could not be loaded. Check the log file at:<br />
                 <code className="text-white/70 text-[10px] break-all">
-                  %LOCALAPPDATA%\com.receiptprocessor.app\logs\backend.log
+                  %LOCALAPPDATA%\com.auditark.app\logs\backend.log
                 </code>
               </p>
               <p className="text-white/40 text-xs mt-1">

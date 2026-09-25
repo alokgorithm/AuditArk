@@ -4,7 +4,7 @@ if (-not $root) { $root = (Get-Location).Path }
 
 Write-Host ""
 Write-Host "====================================" -ForegroundColor Cyan
-Write-Host "  Receipt Processor Pro - Builder"    -ForegroundColor Cyan
+Write-Host "  AuditArk - Builder"    -ForegroundColor Cyan
 Write-Host "====================================" -ForegroundColor Cyan
 Write-Host ""
 
@@ -63,7 +63,7 @@ if (Test-Path $nsisDir) {
 
 Write-Host ""
 Write-Host "Data folder: Users will find their data at:" -ForegroundColor Cyan
-Write-Host "  %LOCALAPPDATA%\com.receiptprocessor.app\ReceiptProcessorData" -ForegroundColor White
+Write-Host "  %LOCALAPPDATA%\com.auditark.app\AuditArkData" -ForegroundColor White
 Write-Host "  (Copy this folder to backup/transfer all receipts + DB)" -ForegroundColor Gray
 Write-Host ""
 

@@ -1,4 +1,4 @@
--- Receipt Processor Pro - Database Schema
+-- AuditArk - Database Schema
 -- SQLite with WAL mode
 
 CREATE TABLE IF NOT EXISTS batches (

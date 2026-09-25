@@ -1,4 +1,4 @@
-"""Receipt Processor Pro — FastAPI backend entry point."""
+"""AuditArk — FastAPI backend entry point."""
 
 import os
 import sys

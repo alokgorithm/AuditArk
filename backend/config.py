@@ -7,12 +7,12 @@ from pathlib import Path
 BASE_DIR = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 # ── Portable data folder logic ──
-# Priority: RPP_DATA_DIR env var > "ReceiptProcessorData" next to the exe > project root /data
+# Priority: RPP_DATA_DIR env var > "AuditArkData" next to the exe > project root /data
 if os.environ.get("RPP_DATA_DIR"):
     DATA_DIR = Path(os.environ["RPP_DATA_DIR"])
 elif getattr(sys, "frozen", False):
     # Running as PyInstaller bundle — keep app data next to the executable.
-    DATA_DIR = BASE_DIR / "ReceiptProcessorData"
+    DATA_DIR = BASE_DIR / "AuditArkData"
 else:
     # Dev mode — use project root/data
     DATA_DIR = Path(__file__).resolve().parent.parent / "data"

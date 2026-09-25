@@ -13,6 +13,59 @@ fn get_api_token(token: tauri::State<ApiToken>) -> String {
     token.0.clone()
 }
 
+const DATA_DIR_NAME: &str = "AuditArkData";
+// Before the rebrand the app id was com.receiptprocessor.app.
+const LEGACY_APP_DIR: &str = "com.receiptprocessor.app";
+const LEGACY_DATA_DIR_NAME: &str = "ReceiptProcessorData";
+
+/// Returns the data folder, moving data from the pre-rebrand location on first run.
+/// If the move fails, keeps using the old folder so no data ever goes missing.
+fn resolve_data_dir(app_local: &std::path::Path) -> std::path::PathBuf {
+    let data_dir = app_local.join(DATA_DIR_NAME);
+    if data_dir.exists() {
+        return data_dir;
+    }
+    let legacy = match app_local.parent() {
+        Some(parent) => parent.join(LEGACY_APP_DIR).join(LEGACY_DATA_DIR_NAME),
+        None => return data_dir,
+    };
+    if !legacy.exists() {
+        return data_dir;
+    }
+    let _ = std::fs::create_dir_all(app_local);
+    match std::fs::rename(&legacy, &data_dir) {
+        Ok(()) => data_dir,
+        Err(e) => {
+            eprintln!("Could not move legacy data folder {:?}: {} (using it in place)", legacy, e);
+            legacy
+        }
+    }
+}
+
+fn unix_time() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn spawn_log_reader<R: std::io::Read + Send + 'static>(
+    pipe: R,
+    log: Option<std::sync::Arc<std::sync::Mutex<std::fs::File>>>,
+) {
+    use std::io::{BufRead, BufReader, Write};
+    std::thread::spawn(move || {
+        for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+            eprintln!("[backend] {}", line);
+            if let Some(log) = &log {
+                if let Ok(mut f) = log.lock() {
+                    let _ = writeln!(f, "{}", line);
+                }
+            }
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let api_token = generate_api_token();
@@ -36,7 +89,7 @@ pub fn run() {
             use tauri::Manager;
             use std::process::{Command, Stdio};
             use std::sync::Mutex;
-            use std::io::{BufRead, BufReader};
+            use std::io::Write;
 
             let resource_dir = app
                 .path()
@@ -49,12 +102,12 @@ pub fn run() {
             #[cfg(not(windows))]
             let backend_exe = resource_dir.join("_up_").join("_up_").join("backend").join("dist").join("backend").join("backend");
 
-            // ── Portable data folder next to the app install ──
+            // ── User data folder (%LOCALAPPDATA%\com.auditark.app\AuditArkData) ──
             let app_local = app
                 .path()
                 .app_local_data_dir()
                 .expect("failed to resolve app local data dir");
-            let data_dir = app_local.join("ReceiptProcessorData");
+            let data_dir = resolve_data_dir(&app_local);
             std::fs::create_dir_all(&data_dir).ok();
 
             // ── Log file for backend output ──
@@ -82,23 +135,28 @@ pub fn run() {
 
                 match cmd.spawn() {
                     Ok(mut child) => {
-                        // Capture stderr to log file so crashes are debuggable
-                        let log_path = log_file.clone();
+                        // Stream backend stdout + stderr into the log file as they arrive.
+                        // Both pipes must be drained, or the backend blocks once a pipe fills.
+                        // Keep one previous log once the current one passes 5 MB.
+                        if std::fs::metadata(&log_file).map(|m| m.len() > 5 * 1024 * 1024).unwrap_or(false) {
+                            let _ = std::fs::rename(&log_file, log_dir.join("backend.old.log"));
+                        }
+                        let log = std::fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(&log_file)
+                            .ok()
+                            .map(|f| std::sync::Arc::new(Mutex::new(f)));
+                        if let Some(log) = &log {
+                            if let Ok(mut f) = log.lock() {
+                                let _ = writeln!(f, "\n===== AuditArk backend started (unix time {}) =====", unix_time());
+                            }
+                        }
+                        if let Some(stdout) = child.stdout.take() {
+                            spawn_log_reader(stdout, log.clone());
+                        }
                         if let Some(stderr) = child.stderr.take() {
-                            std::thread::spawn(move || {
-                                let reader = BufReader::new(stderr);
-                                let mut lines = Vec::new();
-                                for line in reader.lines() {
-                                    if let Ok(l) = line {
-                                        eprintln!("[backend] {}", l);
-                                        lines.push(l);
-                                    }
-                                }
-                                // Write all captured output to log file
-                                if !lines.is_empty() {
-                                    let _ = std::fs::write(&log_path, lines.join("\n"));
-                                }
-                            });
+                            spawn_log_reader(stderr, log.clone());
                         }
 
                         struct BackendProcess(Mutex<std::process::Child>);
