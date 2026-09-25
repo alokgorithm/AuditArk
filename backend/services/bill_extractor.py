@@ -168,12 +168,13 @@ _RE_PAN = re.compile(r"([A-Z]{5}\d{4}[A-Z])")
 _RE_GRAND_TOTAL = [
     re.compile(r"Grand\s*Total\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I),
     re.compile(r"Amount\s*(?:Due|Paid|Payable)\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I),
-    re.compile(r"Total\s*(?:Due|Payable|Amount|Invoice)?\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I),
+    # (?<![A-Za-z]) stops "Total" matching inside "SUBTOTAL"; (?!\s*(?:Tax|GST|...)) skips tax totals.
+    re.compile(r"(?<![A-Za-z])Total\s*(?:Due|Payable|Amount|Invoice)?(?!\s*(?:Tax|GST|VAT|Before))\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I),
     re.compile(r"Balance\s*(?:Due)?\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I),
     re.compile(r"Net\s*(?:Amount|Payable)\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I),
     re.compile(r"Invoice\s*Total\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I),
     re.compile(r"TOTAL\s*DUE\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I),
-    re.compile(r"TOTAL\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I),
+    re.compile(r"(?<![A-Za-z])TOTAL(?!\s*(?:Tax|GST|VAT|Before))\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I),
     re.compile(r"Amount\s*Chargeable\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I),
     re.compile(r"Final\s*Amount\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I),
 ]

@@ -1,0 +1,31 @@
+{
+  "_about": "Hand-labelled answers for D:/DATAset/handwritten (26 receipts; key values handwritten on printed forms). Same conventions as ground_truth_images.json. vendor=null where the business name is not printed in Latin script, is cut off, or is only a customer name.",
+  "receipts": {
+    "1715964072.webp":                   {"cat": "handwritten", "vendor": null, "date": "2024-03-27", "total": 120.00},
+    "Expenses-Bill-Scan-Copy0007.webp":  {"cat": "handwritten", "vendor": ["Moti Mahal"], "date": null, "total": 1800.00},
+    "H1.png":                            {"cat": "handwritten", "vendor": ["Sudhakar Snacks & Tea Stall", "Sudhakar Snacks"], "date": "2023-11-10", "total": 945.00},
+    "H10.jpg":                           {"cat": "handwritten", "vendor": ["Nice Packers and Movers", "Nice Packers"], "date": "2021-12-22", "total": 500.00},
+    "H11.png":                           {"cat": "handwritten", "vendor": ["ChildCare Hospital"], "date": "2022-01-10", "total": 268.13},
+    "H15.jpg":                           {"cat": "handwritten", "vendor": null, "date": "2018-02-02", "total": null},
+    "H17.png":                           {"cat": "handwritten", "vendor": ["Denise Bollinger"], "date": "2023-07-10", "date_alt": ["2023-06-25"], "total": 227.50},
+    "H2.png":                            {"cat": "handwritten", "vendor": ["Martindale's Book Stores", "Martindales Book Store"], "date": null, "total": 28.86},
+    "H22.jpg":                           {"cat": "handwritten", "vendor": ["Sri Sangam Printers"], "date": "2020-12-02", "date_alt": ["2020-02-12"], "total": 1180.00},
+    "H23.jpeg":                          {"cat": "handwritten", "vendor": ["ABC Hardware and Auto Supply", "ABC Hardware"], "date": "2013-01-25", "total": 8300.00},
+    "H25.jpg":                           {"cat": "handwritten", "vendor": ["Galaxy Trading Company"], "date": "2021-02-08", "total": 42999.00},
+    "H26.jpg":                           {"cat": "handwritten", "vendor": ["Light's Shoes and Apparel", "Lights Shoes"], "date": "1967-05-13", "total": 13.34},
+    "H27.png":                           {"cat": "handwritten", "vendor": ["Williams' Book Store", "Williams Book Store"], "date": "1981-02-21", "date_alt": ["1981-02-18"], "total": 13.73},
+    "H3.jpg":                            {"cat": "handwritten", "vendor": ["Paul Scannell Crash Repairs", "Paul Scannell"], "date": "2024-07-23", "total": 2316.77},
+    "H4.jpg":                            {"cat": "handwritten", "vendor": ["New Lite Lumber and Construction Supply", "New Lite"], "date": "2018-03-14", "total": 5895.00},
+    "H5.jpg":                            {"cat": "handwritten", "vendor": ["Vaaljapie Stasie Restaurant", "Vaaljapie"], "date": "2005-03-11", "total": 135.25},
+    "H7.jpg":                            {"cat": "handwritten", "vendor": ["The Old Vicarage"], "date": null, "total": 228.50, "total_alt": [128.50]},
+    "H8.jpg":                            {"cat": "handwritten", "vendor": ["Nice Packers and Movers", "Nice Packers"], "date": "2021-12-22", "total": 61250.00},
+    "H9.jpg":                            {"cat": "handwritten", "vendor": ["Vishal Punjabi Vaishno Bhojanalya", "Vishal Punjabi"], "date": null, "total": 146.00},
+    "OIP (1).webp":                      {"cat": "handwritten", "vendor": null, "date": "2023-07-26", "total": 80.00},
+    "OIP.webp":                          {"cat": "handwritten", "vendor": ["Vaaljapie Stasie Restaurant", "Vaaljapie"], "date": "2005-03-11", "total": 135.25},
+    "Screenshot 2025-11-22 144943.png":  {"cat": "handwritten", "vendor": ["PC Corner"], "date": "1994-12-31", "total": 1494.15},
+    "Screenshot 2025-11-22 144958.png":  {"cat": "handwritten", "vendor": null, "date": "2021-10-21", "total": 465.72},
+    "Screenshot 2025-11-22 145144.png":  {"cat": "handwritten", "vendor": null, "date": null, "total": 13750.00},
+    "Screenshot 2025-11-22 145224.png":  {"cat": "handwritten", "vendor": null, "date": "2023-03-12", "date_alt": ["2023-12-03"], "total": 671.39},
+    "h20.jpg":                           {"cat": "handwritten", "vendor": null, "date": null, "total": 8200.00}
+  }
+}

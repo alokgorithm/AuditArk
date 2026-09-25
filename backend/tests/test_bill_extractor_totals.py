@@ -1,0 +1,29 @@
+"""Grand-total extraction must not pick up SUBTOTAL or tax totals."""
+
+import pytest
+
+from services.bill_extractor import BillEngine, ALL_FIELD_NAMES
+
+# extract() is pure text processing; skip __init__, which loads the OCR model.
+engine = BillEngine.__new__(BillEngine)
+
+
+def grand_total(text: str):
+    return engine.extract(text.split("  "), text, fields=ALL_FIELD_NAMES)["grand_total"]
+
+
+@pytest.mark.parametrize("text, expected", [
+    # Template where TOTAL follows SUBTOTAL and TAX
+    ("SUBTOTAL  $2,940.00  TAX  $249.90  TOTAL  $3,189.90", 3189.90),
+    ("SUBTOTAL €688.00  VAT €158.24  Total €846.24", 846.24),
+    ("Subtotal R5,000.00  VAT (15%) R750.00  Total to Pay R5,750.00", 5750.00),
+    # Only SUBTOTAL is labelled; the real total is unlabelled and largest
+    ("SUBTOTAL  2,400.00  TAX  120.00  FREIGHT  $2,520.00  PAY THIS AMOUNT", 2520.00),
+    # Indian GST bill: Grand Total wins over the HSN summary "Total" row
+    ("Grand Total ₹  3,900.00  HSN/SAC Total  3,536.80  181.60  181.60  363.20", 3900.00),
+    ("Sub Total  1000  CGST 6%  60  SGST 6%  60  Total  1180", 1180.00),
+    # "Total Tax" is not the grand total
+    ("Total Tax Amount 630.00  Total  4,130.00", 4130.00),
+])
+def test_grand_total(text, expected):
+    assert grand_total(text) == expected
