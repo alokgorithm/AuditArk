@@ -199,6 +199,10 @@ def _run_migrations(conn):
             col_names = [c[1] for c in col_info]
             col_list = ", ".join(col_names)
 
+            # PRAGMA foreign_keys is a no-op inside a transaction, and the
+            # ALTERs above have opened one. Commit first, or DROP TABLE below
+            # fails because receipt_edits references receipts.
+            conn.commit()
             conn.execute("PRAGMA foreign_keys=OFF")
             conn.execute(f"""
                 CREATE TABLE receipts_new (
@@ -249,6 +253,7 @@ def _run_migrations(conn):
             conn.execute("CREATE INDEX IF NOT EXISTS idx_receipts_batch ON receipts(batch_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_receipts_hash ON receipts(image_hash)")
 
+            conn.commit()
             conn.execute("PRAGMA foreign_keys=ON")
             print("  Migration: receipts.batch_id is now nullable with ON DELETE SET NULL")
 

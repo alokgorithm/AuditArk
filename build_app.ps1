@@ -15,7 +15,9 @@ $env:PATH = "$env:USERPROFILE\.bun\bin;$env:USERPROFILE\.cargo\bin;$env:PATH"
 Write-Host "[1/3] Building Python backend..." -ForegroundColor Yellow
 Set-Location "$root\backend"
 
-python -m pip install pyinstaller --quiet 2>&1 | Out-Null
+# No 2>&1 here: in Windows PowerShell 5.1 with ErrorActionPreference=Stop, redirected
+# stderr from a native command (e.g. pip's upgrade notice) aborts the script.
+python -m pip install pyinstaller --quiet --disable-pip-version-check | Out-Null
 python build_backend.py
 if ($LASTEXITCODE -ne 0) {
     Write-Host "FAILED: Backend build failed!" -ForegroundColor Red
