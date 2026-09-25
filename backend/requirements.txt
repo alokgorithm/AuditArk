@@ -1,0 +1,13 @@
+fastapi>=0.110.0
+uvicorn>=0.29.0
+python-multipart>=0.0.9
+pydantic>=2.0.0
+openpyxl>=3.1.0
+reportlab>=4.0.0
+rapidfuzz>=3.0.0
+# OCR dependencies
+rapidocr
+onnxruntime>=1.20.0,<1.21.0
+opencv-python
+Pillow
+numpy
