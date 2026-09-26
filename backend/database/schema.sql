@@ -165,6 +165,7 @@ CREATE TABLE IF NOT EXISTS export_templates (
     is_double_page          INTEGER DEFAULT 0,
     layout                  TEXT DEFAULT 'table',  -- 'table' | 'voucher'
     voucher_json            TEXT,                  -- voucher settings (see services/voucher_service.py)
+    category                TEXT DEFAULT 'statements', -- gallery filter: vouchers, registers, gst, statements, claims, hostel
 
     -- Management
     is_default              INTEGER DEFAULT 0,

@@ -288,6 +288,10 @@ def _run_migrations(conn):
         if "voucher_json" not in tpl_cols:
             conn.execute("ALTER TABLE export_templates ADD COLUMN voucher_json TEXT")
             print("  Migration: added 'voucher_json' column to export_templates")
+        if "category" not in tpl_cols:
+            conn.execute("ALTER TABLE export_templates ADD COLUMN category TEXT DEFAULT 'statements'")
+            conn.execute("UPDATE export_templates SET category = 'vouchers' WHERE layout = 'voucher'")
+            print("  Migration: added 'category' column to export_templates")
 
     conn.commit()
 
@@ -305,6 +309,18 @@ def _upgrade_system_templates(conn):
     row = conn.execute("SELECT value FROM user_settings WHERE key = 'system_templates_version'").fetchone()
     if row and int(row[0]) >= SYSTEM_TEMPLATES_VERSION:
         return
+
+    if not row or int(row[0]) < 4:
+        # Before v4 the PDF renderer picked the two-page layout from words in the
+        # template NAME ("ledger", "voucher", "double-page"). It now uses the
+        # is_double_page setting only, so turn that on for user templates that
+        # relied on their name — they keep printing exactly as before.
+        conn.execute(
+            "UPDATE export_templates SET is_double_page = 1 "
+            "WHERE is_system = 0 AND COALESCE(layout, 'table') = 'table' AND COALESCE(is_double_page, 0) = 0 "
+            "AND (LOWER(template_name) LIKE '%ledger%' OR LOWER(template_name) LIKE '%voucher%' "
+            "OR LOWER(template_name) LIKE '%double-page%')"
+        )
 
     existing = [r[0] for r in conn.execute("SELECT id FROM export_templates WHERE is_system = 1 ORDER BY id")]
     default_row = conn.execute("SELECT is_system FROM export_templates WHERE is_default = 1").fetchone()

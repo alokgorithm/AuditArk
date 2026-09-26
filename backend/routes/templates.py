@@ -44,6 +44,53 @@ def voucher_options():
     }
 
 
+@router.post("/import", response_model=TemplateResponse)
+async def import_template_file(file: UploadFile = File(...)):
+    """Add a template from an .auditark-template file (exported from this or another PC)."""
+    from services.template_files import TemplateFileError, import_template
+    raw = await file.read()
+    try:
+        with get_db() as conn:
+            return import_template(conn, raw)
+    except TemplateFileError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/{template_id}/export")
+def export_template_file(template_id: int):
+    """Download a template as an .auditark-template file (backup or sharing)."""
+    import json
+    import re
+    from fastapi.responses import Response
+    from services.template_files import export_template
+    with get_db() as conn:
+        tpl = service.get_template(conn, template_id)
+    if not tpl:
+        raise HTTPException(status_code=404, detail="Template not found")
+    safe = re.sub(r"[^\w\- ]+", "", tpl["template_name"]).strip().replace(" ", "_") or "template"
+    return Response(
+        json.dumps(export_template(tpl), indent=1),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{safe}.auditark-template"'},
+    )
+
+
+@router.get("/{template_id}/thumbnail")
+def template_thumbnail(template_id: int, width: int = 360):
+    """First page of the template rendered with sample bills (for the gallery)."""
+    from fastapi.responses import Response
+    from services.template_files import thumbnail_png
+    with get_db() as conn:
+        tpl = service.get_template(conn, template_id)
+    if not tpl:
+        raise HTTPException(status_code=404, detail="Template not found")
+    try:
+        png = thumbnail_png(tpl, max(120, min(width, 800)))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Thumbnail failed: {e}")
+    return Response(png, media_type="image/png", headers={"Cache-Control": "no-cache"})
+
+
 @router.get("/default", response_model=TemplateResponse)
 def get_default_template():
     """Get the current default export template."""

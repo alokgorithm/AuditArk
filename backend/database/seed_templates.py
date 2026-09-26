@@ -4,7 +4,7 @@ import json
 
 # Bump when SYSTEM_TEMPLATES change: existing databases rewrite their built-in
 # templates to these definitions once (see init_db._upgrade_system_templates).
-SYSTEM_TEMPLATES_VERSION = 3
+SYSTEM_TEMPLATES_VERSION = 4
 
 _BRAND_MARK = "/brand/auditark_mark.png"
 _BRAND_WATERMARK = "/brand/auditark_watermark.png"
@@ -23,7 +23,21 @@ def _sigs(*sigs):
     ])
 
 
+# Gallery categories (keys are stored on each template; labels live in the UI).
+CATEGORIES = ["vouchers", "registers", "gst", "statements", "claims", "hostel"]
+
+_NEUTRAL_CERTIFICATE = [
+    {"type": "text", "text": "Certified that the goods / services listed above have been received in good "
+                             "condition and the rates charged are reasonable."},
+    {"type": "signatures", "labels": ["Received By", "Checked By"]},
+    {"type": "text", "text": "Passed for payment of Rs. {amount}/- ({amount_words})."},
+    {"type": "signatures", "labels": ["Accountant", "Approved By"]},
+    {"type": "text", "text": "Paid by Cash / Cheque No. __________  Dated __________"},
+    {"type": "signatures", "labels": ["Receiver's Signature"], "align": "center"},
+]
+
 _BASE = {
+    "category": "statements",
     "template_type": "both",
     "logo_path": _BRAND_MARK,
     "logo_position": "top-left",
@@ -64,9 +78,9 @@ SYSTEM_TEMPLATES = [
         "table_columns_json": _cols(
             ("row_num", "Sr.", 5, "center", "text"),
             ("date", "Date", 13, "center", "date"),
-            ("vendor", "Vendor", 24, "left", "text"),
+            ("vendor", "Vendor", 22, "left", "text"),
             ("invoice_no", "Bill / Invoice No.", 16, "left", "text"),
-            ("category", "Category", 10, "left", "text"),
+            ("category", "Category", 12, "left", "text"),
             ("amount", "Amount (Rs.)", 11, "right", "currency"),
             ("tax", "Tax (Rs.)", 9, "right", "currency"),
             ("total", "Total (Rs.)", 12, "right", "currency"),
@@ -99,6 +113,7 @@ SYSTEM_TEMPLATES = [
     {
         **_BASE,
         "template_name": "AuditArk GST Purchase Register",
+        "category": "gst",
         "header_text": "AuditArk  ·  GST Purchase Register",
         "sub_header": "{{institution_name}}  ·  {{batch_date_range}}",
         "table_columns_json": _cols(
@@ -148,6 +163,7 @@ SYSTEM_TEMPLATES = [
     {
         **_BASE,
         "template_name": "AuditArk Simple List",
+        "category": "registers",
         "logo_path": None,
         "watermark_type": "none",
         "watermark_image_path": None,
@@ -169,16 +185,149 @@ SYSTEM_TEMPLATES = [
         # Generic payment voucher; "Clone to Customize" to put an institution's name on it.
         **_BASE,
         "template_name": "AuditArk Purchase Voucher",
+        "category": "vouchers",
         "layout": "voucher",
-        "logo_path": None,
-        "watermark_type": "none",
-        "watermark_image_path": None,
+        "logo_position": "top-left",
+        "watermark_opacity": 0.06,
         "header_text": "PURCHASE VOUCHER",
         "sub_header": "",
         "table_columns_json": "[]",
         "signatures_json": "[]",
         "voucher_json": json.dumps({
             "subtitle": "Bill for cash/credit purchase",
+            "group_by": "vendor",
+            "particulars": "[Bill No. {invoice_no}][ — {remarks}]",
+            "numbering": {"enabled": True, "prefix": "PV/", "next": 1, "pad": 3},
+            "dated": "export_date",
+            "certificate": _NEUTRAL_CERTIFICATE,
+        }),
+        "primary_color": "#1F4E79",
+    },
+    # ── Added in version 4 ─────────────────────────────────────────────────
+    {
+        **_BASE,
+        "template_name": "Purchase Register",
+        "category": "registers",
+        "header_text": "Purchase Register",
+        "sub_header": "{{institution_name}}  ·  {{batch_date_range}}",
+        "table_columns_json": _cols(
+            ("row_num", "Sr.", 5, "center", "text"),
+            ("date", "Date", 13, "center", "date"),
+            ("vendor", "Party / Supplier", 25, "left", "text"),
+            ("invoice_no", "Bill No.", 15, "left", "text"),
+            ("category", "Category", 11, "left", "text"),
+            ("amount", "Taxable (Rs.)", 11, "right", "currency"),
+            ("tax", "Tax (Rs.)", 8, "right", "currency"),
+            ("total", "Total (Rs.)", 12, "right", "currency"),
+        ),
+        "signatures_json": _sigs(("Prepared By", "Accounts", "left"),
+                                 ("Approved By", "Authorised Signatory", "right")),
+        "primary_color": "#1F4E79",
+    },
+    {
+        **_BASE,
+        "template_name": "Petty Cash Book",
+        "category": "registers",
+        "header_text": "Petty Cash Book",
+        "sub_header": "Period: {{batch_date_range}}",
+        "certification_text": "Opening balance: Rs. __________     Cash received: Rs. __________     "
+                              "Spent (above): Rs. {{total_amount}}     Closing balance: Rs. __________",
+        "table_columns_json": _cols(
+            ("row_num", "Sr.", 6, "center", "text"),
+            ("date", "Date", 14, "center", "date"),
+            ("invoice_no", "Voucher / Bill No.", 16, "left", "text"),
+            ("remarks", "Particulars", 30, "left", "text"),
+            ("vendor", "Paid To", 20, "left", "text"),
+            ("total", "Amount (Rs.)", 14, "right", "currency"),
+        ),
+        "signatures_json": _sigs(("Cashier", "Petty Cashier", "left"),
+                                 ("Approved By", "Approved By", "right")),
+        "primary_color": "#0F4C75",
+    },
+    {
+        **_BASE,
+        "template_name": "Petty Cash Voucher",
+        "category": "vouchers",
+        "layout": "voucher",
+        "watermark_opacity": 0.06,
+        "header_text": "PETTY CASH VOUCHER",
+        "sub_header": "",
+        "table_columns_json": "[]",
+        "signatures_json": "[]",
+        "voucher_json": json.dumps({
+            "subtitle": "Cash paid for small expenses",
+            "group_by": "bill",
+            "particulars": "[{remarks}][ — Bill No. {invoice_no}]",
+            "show_qty_rate": False,
+            "numbering": {"enabled": True, "prefix": "PCV/", "next": 1, "pad": 3},
+            "dated": "last_bill_date",
+            "certificate_title": "Payment Received",
+            "certificate": [
+                {"type": "text", "text": "Received a sum of Rs. {amount}/- ({amount_words}) in cash towards "
+                                         "the expense shown overleaf."},
+                {"type": "signatures", "labels": ["Paid By", "Received By"]},
+                {"type": "signatures", "labels": ["Approved By"], "align": "center"},
+            ],
+        }),
+        "primary_color": "#1F4E79",
+    },
+    {
+        **_BASE,
+        "template_name": "Expense Reimbursement Claim",
+        "category": "claims",
+        "header_text": "Expense Reimbursement Claim",
+        "sub_header": "Name: ______________________   Department: ______________   Period: {{batch_date_range}}",
+        "certification_text": "I certify that the above expenses were incurred on official work and that the "
+                              "original bills are attached. Amount claimed: {{total_amount_words}}.",
+        "table_columns_json": _cols(
+            ("row_num", "Sr.", 6, "center", "text"),
+            ("date", "Date", 13, "center", "date"),
+            ("remarks", "Purpose / Particulars", 27, "left", "text"),
+            ("category", "Category", 14, "left", "text"),
+            ("invoice_no", "Bill No.", 14, "left", "text"),
+            ("total", "Amount (Rs.)", 14, "right", "currency"),
+            ("bill_attached", "Bill Attached (Y/N)", 12, "center", "text"),
+        ),
+        "signatures_json": _sigs(("Claimant", "Employee / Claimant", "left"),
+                                 ("Head of Department", "Head of Department", "center"),
+                                 ("Accounts", "Passed for Payment", "right")),
+        "primary_color": "#334155",
+    },
+    {
+        **_BASE,
+        "template_name": "Mess Purchase Register",
+        "category": "hostel",
+        "header_text": "Mess Purchase Register",
+        "sub_header": "Hostel: ____________________   Month: {{batch_date_range}}",
+        "certification_text": "Certified that the items above were received in the mess store and entered "
+                              "in the stock register.",
+        "table_columns_json": _cols(
+            ("row_num", "Sr.", 6, "center", "text"),
+            ("date", "Date", 13, "center", "date"),
+            ("vendor", "Supplier", 24, "left", "text"),
+            ("invoice_no", "Bill No.", 15, "left", "text"),
+            ("remarks", "Items / Particulars", 26, "left", "text"),
+            ("total", "Amount (Rs.)", 16, "right", "currency"),
+        ),
+        "signatures_json": _sigs(("Mess Secretary", "Mess Secretary", "left"),
+                                 ("Store Keeper", "Store Keeper", "center"),
+                                 ("Warden", "Warden", "right")),
+        "primary_color": "#1F4E79",
+    },
+    {
+        **_BASE,
+        "template_name": "Hostel Purchase Committee Voucher",
+        "category": "hostel",
+        "layout": "voucher",
+        "logo_path": None,
+        "watermark_type": "none",
+        "watermark_image_path": None,
+        "header_text": "HOSTEL NAME\nINSTITUTE NAME",
+        "sub_header": "",
+        "table_columns_json": "[]",
+        "signatures_json": "[]",
+        "voucher_json": json.dumps({
+            "subtitle": "Bill for cash/credit purchase made by purchase committee members",
             "group_by": "vendor",
             "particulars": "[Bill No. {invoice_no}][ — {remarks}]",
             "numbering": {"enabled": True, "prefix": "", "next": 1, "pad": 3},
@@ -194,6 +343,7 @@ SYSTEM_TEMPLATES = [
 # voucher_json — see services/voucher_service.py for the settings and defaults.
 VOUCHER_TEMPLATE = {
     "template_name": "Hostel Purchase Voucher",
+    "category": "hostel",
     "template_type": "both",
     "layout": "voucher",
     "header_text": "BHISHMA BHAWAN (HOSTEL NO-2)\nNATIONAL INSTITUTE OF TECHNOLOGY, KURUKSHETRA",

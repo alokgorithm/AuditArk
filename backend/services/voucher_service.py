@@ -245,7 +245,61 @@ def _wrap(text: str, font: str, size: float, width: float) -> list[str]:
     return lines
 
 
+def _resolve_image(path: str | None) -> str | None:
+    """Template image path (/data/... upload or /brand/... built-in) -> file on disk, if it exists."""
+    if not path:
+        return None
+    from pathlib import Path
+    from config import BRAND_DIR, DATA_DIR
+    if path.startswith("/data/"):
+        full = Path(DATA_DIR) / path[len("/data/"):]
+    elif path.startswith("/brand/"):
+        full = BRAND_DIR / Path(path).name
+    else:
+        full = Path(path)
+    return str(full) if full.is_file() else None
+
+
 class _VoucherPDF:
+    def _watermark(self):
+        """Faint text or image behind the page content (template watermark settings)."""
+        kind = self.tpl.get("watermark_type") or "none"
+        if kind == "none":
+            return
+        c = self.c
+        c.saveState()
+        opacity = float(self.tpl.get("watermark_opacity") or 0.1)
+        c.setFillAlpha(opacity)
+        c.setStrokeAlpha(opacity)
+        c.translate(PAGE_W / 2, PAGE_H / 2)
+        c.rotate(int(self.tpl.get("watermark_rotation") or 0))
+        if kind == "text" and self.tpl.get("watermark_text"):
+            text = self.tpl["watermark_text"]
+            size = max(24, min(72, int(420 / max(len(text), 1) * 1.6)))
+            c.setFont(BOLD, size)
+            c.setFillColorRGB(0.12, 0.31, 0.47)
+            c.drawCentredString(0, -size / 3, text)
+        elif kind == "image":
+            img = _resolve_image(self.tpl.get("watermark_image_path") or self.tpl.get("logo_path"))
+            if img:
+                w = PAGE_W * 0.55
+                c.drawImage(img, -w / 2, -w / 2, width=w, height=w, mask="auto", preserveAspectRatio=True)
+        c.restoreState()
+
+    def _logo(self, top: float) -> float:
+        """Header logo; returns how far the header text must move down (top-center only)."""
+        img = _resolve_image(self.tpl.get("logo_path"))
+        if not img:
+            return 0.0
+        from reportlab.lib.utils import ImageReader
+        iw, ih = ImageReader(img).getSize()
+        h = 42.0
+        w = h * iw / ih
+        pos = self.tpl.get("logo_position") or "top-left"
+        x = {"top-left": MARGIN, "top-right": PAGE_W - MARGIN - w}.get(pos, (PAGE_W - w) / 2)
+        self.c.drawImage(img, x, top - h, width=w, height=h, mask="auto")
+        return h + 6 if pos == "top-center" else 0.0
+
     def __init__(self, template: dict, cfg: dict):
         self.tpl, self.cfg = template, cfg
         self.buf = io.BytesIO()
@@ -261,7 +315,9 @@ class _VoucherPDF:
 
     # page 1: ruled bill table
     def _header(self, v: dict, continued: bool) -> float:
+        self._watermark()
         c, y = self.c, PAGE_H - MARGIN
+        y -= self._logo(y)
         for i, line in enumerate((self.tpl.get("header_text") or "").split("\n")):
             if line.strip():
                 c.setFont(BOLD, 13 if i == 0 else 14)
@@ -369,6 +425,7 @@ class _VoucherPDF:
         used = (PAGE_H - MARGIN - 48) - self._certificate_body(v, extra_gap=0, draw=False)
         spare = (PAGE_H - 2 * MARGIN - 60) - used
         extra = max(0.0, min(60.0, spare / n_sig))
+        self._watermark()
         c = self.c
         top = PAGE_H - MARGIN
         y = top - 22

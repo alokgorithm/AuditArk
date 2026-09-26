@@ -244,6 +244,7 @@ class TemplateCreate(BaseModel):
     is_double_page: Optional[int] = 0
     layout: Optional[str] = "table"       # "table" | "voucher"
     voucher_json: Optional[str] = None     # voucher settings, see services/voucher_service.py
+    category: Optional[str] = None         # gallery filter: vouchers, registers, gst, statements, claims, hostel
     
     is_default: Optional[int] = 0
     is_system: Optional[int] = 0
@@ -294,6 +295,7 @@ class TemplateUpdate(BaseModel):
     is_double_page: Optional[int] = None
     layout: Optional[str] = None
     voucher_json: Optional[str] = None
+    category: Optional[str] = None
     
     is_default: Optional[int] = None
     is_system: Optional[int] = None
@@ -339,6 +341,7 @@ class TemplateResponse(BaseModel):
     is_double_page: int
     layout: Optional[str] = "table"
     voucher_json: Optional[str] = None
+    category: Optional[str] = "statements"
     
     is_default: int
     is_system: int

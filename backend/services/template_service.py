@@ -24,7 +24,7 @@ def create_template(conn, data: Dict[str, Any]) -> Dict[str, Any]:
     is_default = int(data.get("is_default", 0))
     if is_default == 1:
         conn.execute("UPDATE export_templates SET is_default = 0")
-        
+
     query = """
         INSERT INTO export_templates (
             template_name, template_type, logo_path, logo_position,
@@ -34,9 +34,9 @@ def create_template(conn, data: Dict[str, Any]) -> Dict[str, Any]:
             footer_text, footer_page_numbers, footer_alignment, footer_height,
             table_columns_json, show_row_numbers, signatures_json,
             primary_color, font_family, font_size, is_default, is_system,
-            logo_layout, logo_width, is_double_page, layout, voucher_json
+            logo_layout, logo_width, is_double_page, layout, voucher_json, category
         ) VALUES (
-            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         )
     """
     cursor = conn.execute(
@@ -75,6 +75,7 @@ def create_template(conn, data: Dict[str, Any]) -> Dict[str, Any]:
             int(data.get("is_double_page", 0)),
             data.get("layout") or "table",
             data.get("voucher_json"),
+            data.get("category") or ("vouchers" if data.get("layout") == "voucher" else "statements"),
         )
     )
     conn.commit()
@@ -85,21 +86,21 @@ def update_template(conn, template_id: int, data: Dict[str, Any]) -> Optional[Di
     existing = get_template(conn, template_id)
     if not existing:
         return None
-        
+
     # Prevent editing system templates directly (clone them instead)
     if existing["is_system"] == 1:
         raise ValueError("Cannot edit built-in system templates. Duplicate them to make changes.")
-        
+
     is_default = data.get("is_default")
     if is_default is not None:
         is_default = int(is_default)
         if is_default == 1:
             conn.execute("UPDATE export_templates SET is_default = 0")
-            
+
     # Dynamically build UPDATE query
     fields = []
     values = []
-    
+
     # Exclude id, created_at, updated_at from direct update payload
     updatable_fields = [
         "template_name", "template_type", "logo_path", "logo_position",
@@ -109,9 +110,9 @@ def update_template(conn, template_id: int, data: Dict[str, Any]) -> Optional[Di
         "footer_text", "footer_page_numbers", "footer_alignment", "footer_height",
         "table_columns_json", "show_row_numbers", "signatures_json",
         "primary_color", "font_family", "font_size", "is_default",
-        "logo_layout", "logo_width", "is_double_page", "layout", "voucher_json"
+        "logo_layout", "logo_width", "is_double_page", "layout", "voucher_json", "category"
     ]
-    
+
     for f in updatable_fields:
         if f in data:
             fields.append(f"{f} = ?")
@@ -119,13 +120,13 @@ def update_template(conn, template_id: int, data: Dict[str, Any]) -> Optional[Di
                 values.append(is_default)
             else:
                 values.append(data[f])
-                
+
     if not fields:
         return existing
-        
+
     fields.append("updated_at = CURRENT_TIMESTAMP")
     values.append(template_id)
-    
+
     query = f"UPDATE export_templates SET {', '.join(fields)} WHERE id = ?"
     conn.execute(query, tuple(values))
     conn.commit()
@@ -136,18 +137,18 @@ def delete_template(conn, template_id: int) -> bool:
     existing = get_template(conn, template_id)
     if not existing:
         return False
-        
+
     if existing["is_system"] == 1:
         raise ValueError("Cannot delete built-in system templates.")
-        
+
     conn.execute("DELETE FROM export_templates WHERE id = ?", (template_id,))
-    
+
     # If the deleted template was default, mark another one as default
     if existing["is_default"] == 1:
         next_tpl = conn.execute("SELECT id FROM export_templates LIMIT 1").fetchone()
         if next_tpl:
             conn.execute("UPDATE export_templates SET is_default = 1 WHERE id = ?", (next_tpl[0],))
-            
+
     conn.commit()
     return True
 
@@ -156,12 +157,12 @@ def duplicate_template(conn, template_id: int) -> Optional[Dict[str, Any]]:
     existing = get_template(conn, template_id)
     if not existing:
         return None
-        
+
     clone_data = dict(existing)
     clone_data["template_name"] = f"Copy of {existing['template_name']}"
     clone_data["is_system"] = 0
     clone_data["is_default"] = 0
-    
+
     return create_template(conn, clone_data)
 
 def set_default_template(conn, template_id: int) -> Optional[Dict[str, Any]]:
@@ -182,7 +183,7 @@ def interpolate_variables(text: Optional[str], context: Dict[str, Any]) -> str:
     """Interpolate variables matching {{variable_name}} inside text."""
     if not text:
         return ""
-        
+
     def replace_var(match):
         var_name = match.group(1).strip()
         val = context.get(var_name, "")
@@ -190,7 +191,8 @@ def interpolate_variables(text: Optional[str], context: Dict[str, Any]) -> str:
             return ""
         # Format floating values nicely if they represent currency
         if isinstance(val, float) and ("amount" in var_name or "tax" in var_name or "total" in var_name):
-            return f"₹{val:,.2f}"
+            from services.template_pdf_renderer import _inr
+            return _inr(val)
         return str(val)
-        
+
     return re.sub(r"\{\{([^}]+)\}\}", replace_var, text)
