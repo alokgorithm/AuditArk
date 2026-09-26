@@ -59,15 +59,18 @@ def export_report(
     from fastapi.responses import StreamingResponse
     from services import report_export
 
+    from services import license_service
+
     with get_db() as conn:
         try:
             doc = report_export.build(conn, report_type, vendor, month, year, hostel_no)
         except report_export.ReportParamsError as e:
             raise HTTPException(status_code=400, detail=str(e))
-    if format == "pdf":
-        buf, media, ext = report_export.render_pdf(doc), "application/pdf", "pdf"
-    else:
-        buf = report_export.render_excel(doc)
-        media, ext = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"
+        if format == "pdf":
+            buf, media, ext = report_export.render_pdf(doc), "application/pdf", "pdf"
+        else:
+            buf = report_export.render_excel(doc)
+            media, ext = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"
+        buf = license_service.watermark_export(conn, buf, format)
     name = re.sub(r"[^\w-]+", "_", doc.file_stem).strip("_") + f".{ext}"
     return StreamingResponse(buf, media_type=media, headers={"Content-Disposition": f'attachment; filename="{name}"'})

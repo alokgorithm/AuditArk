@@ -49,6 +49,8 @@ def build():
         "--hidden-import=reportlab.lib",
         "--hidden-import=reportlab.platypus",
         "--hidden-import=rapidfuzz",
+        "--hidden-import=pypdf",
+        "--hidden-import=cryptography.hazmat.primitives.asymmetric.ed25519",
         # ── Exclude packages installed globally but NOT needed ──
         "--exclude-module=torch",
         "--exclude-module=torchvision",

@@ -13,3 +13,6 @@ Pillow
 # PDF invoices (Apache-2.0/BSD-3; do not swap for PyMuPDF, which is AGPL)
 pypdfium2>=4.30,<5
 numpy
+# License keys (Ed25519) and the trial watermark on PDFs — Apache-2.0/BSD, BSD-3
+cryptography>=42
+pypdf>=4.2,<6

@@ -1,6 +1,8 @@
 """Excel and PDF export endpoints."""
 
+import io
 from datetime import datetime
+from pathlib import Path
 from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException, Query
@@ -10,6 +12,7 @@ from pydantic import BaseModel
 from database.connection import get_db
 from services.excel_export import generate_excel
 from services.pdf_file_export import generate_pdf
+from services import license_service
 from services.pdf_export import generate_vendor_pdf, generate_monthly_pdf, generate_hostel_pdf
 
 router = APIRouter(prefix="/api/export", tags=["exports"])
@@ -48,7 +51,7 @@ def download_excel(
     ).items() if v is not None}
 
     with get_db() as conn:
-        buf = generate_excel(conn, **filters)
+        buf = license_service.watermark_export(conn, generate_excel(conn, **filters), "excel")
 
     return StreamingResponse(
         buf,
@@ -83,6 +86,7 @@ def download_pdf(
             filename = f"hostel_{hostel_no}_report_{year}_{month:02d}.pdf"
         else:
             raise HTTPException(status_code=400, detail=f"Unknown report_type: {report_type}")
+        buf = license_service.watermark_export(conn, buf, "pdf")
 
     return StreamingResponse(
         buf,
@@ -97,6 +101,10 @@ def export_pdf(req: PDFExportRequest):
         if not req.data:
             return {"status": "error", "message": "No data to export"}
         generate_pdf(req.path, req.data)
+        with get_db() as conn:
+            if license_service.needs_watermark(conn):
+                out = Path(req.path) if Path(req.path).suffix else Path(req.path).with_suffix(".pdf")
+                out.write_bytes(license_service.watermark_export(conn, io.BytesIO(out.read_bytes()), "pdf").getvalue())
         return {"status": "success"}
     except Exception as e:
         return {"status": "error", "message": str(e)}
@@ -204,6 +212,7 @@ def _template_export(
             )
         except Exception:
             pass  # history is best-effort
+        buf = license_service.watermark_export(conn, buf, fmt)
 
     media, ext = _MEDIA[fmt]
     clean_name = (template.get("template_name") or "export").replace(" ", "_").lower()

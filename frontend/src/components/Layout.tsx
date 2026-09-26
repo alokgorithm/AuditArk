@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { Outlet, NavLink } from 'react-router-dom';
-import { LayoutDashboard, Folder, Receipt, Users, BarChart3, Download, X, Globe, Mail, User, Settings, FileStack } from 'lucide-react';
+import { LayoutDashboard, Folder, Receipt, Users, BarChart3, Download, X, Globe, Mail, User, Settings, FileStack, KeyRound } from 'lucide-react';
+import { useLicense } from '../hooks/useLicense';
 import devPhoto from '../assets/dev_photo_no_bg.png';
 import appLogo from '../assets/app_logo.png';
 
 export default function Layout() {
   const [isAboutOpen, setIsAboutOpen] = useState(false);
+  const { data: lic } = useLicense();
 
   const navItems = [
     { name: 'Dashboard', path: '/', icon: <LayoutDashboard size={20} /> },
@@ -50,6 +52,21 @@ export default function Layout() {
           ))}
         </nav>
         <div className="px-4 pb-4">
+          {lic && lic.state !== 'licensed' && (
+            <NavLink
+              to="/settings#license"
+              className={`mb-2 flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+                lic.watermark ? 'bg-red-500/90 text-white hover:bg-red-500' : 'bg-white/10 text-white/90 hover:bg-white/20'
+              }`}
+            >
+              <KeyRound size={14} className="shrink-0" />
+              <span>
+                {lic.state === 'trial'
+                  ? `Trial: ${lic.days_left} day${lic.days_left === 1 ? '' : 's'} left`
+                  : lic.state === 'trial_expired' ? 'Trial ended — enter key' : 'License expired — renew'}
+              </span>
+            </NavLink>
+          )}
           <div className="border-t border-white/20 pt-2">
             <NavLink
               to="/settings"
@@ -90,6 +107,12 @@ export default function Layout() {
                 <div className="flex justify-between items-center text-xs">
                   <span className="text-white/60">Version:</span>
                   <span className="font-bold text-white">v{__APP_VERSION__}</span>
+                </div>
+                <div className="flex justify-between items-center text-xs">
+                  <span className="text-white/60">License:</span>
+                  <span className="font-medium text-right ml-2 text-white">
+                    {lic?.state === 'licensed' ? lic.name : lic?.state === 'trial' ? `Trial (${lic.days_left} days left)` : 'Not licensed'}
+                  </span>
                 </div>
                 <div className="flex justify-between items-center text-xs">
                   <span className="text-white/60">Your data:</span>

@@ -41,6 +41,7 @@ from routes.ocr import router as ocr_router
 from routes.settings import router as settings_router
 from routes.templates import router as templates_router
 from routes.backups import router as backups_router
+from routes.license import router as license_router
 
 
 # Track startup readiness
@@ -111,6 +112,7 @@ app.include_router(ocr_router)
 app.include_router(settings_router)
 app.include_router(templates_router)
 app.include_router(backups_router)
+app.include_router(license_router)
 
 # Serve uploaded receipt images as static files
 # Only mount if DATA_DIR exists (it should, config.py creates it)

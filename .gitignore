@@ -55,4 +55,6 @@ scratch/
 
 # Presentations and generation scripts
 *.pptx
-generate_ppt.py
+generate_ppt.py
+# License signing keys must never be committed
+*.pem
