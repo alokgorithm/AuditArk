@@ -204,3 +204,27 @@ SYSTEM_TEMPLATES = [
         "is_system": 1
     }
 ]
+
+
+# Purchase voucher in the NIT Kurukshetra hostel format. Seeded once as an
+# ordinary (editable) template; the layout and certificate text live in
+# voucher_json — see services/voucher_service.py for the settings and defaults.
+VOUCHER_TEMPLATE = {
+    "template_name": "Hostel Purchase Voucher",
+    "template_type": "both",
+    "layout": "voucher",
+    "header_text": "BHISHMA BHAWAN (HOSTEL NO-2)\nNATIONAL INSTITUTE OF TECHNOLOGY, KURUKSHETRA",
+    "sub_header": "",
+    "certification_text": None,
+    "table_columns_json": "[]",
+    "signatures_json": "[]",
+    "voucher_json": json.dumps({
+        "subtitle": "Bill for cash/credit purchase made by purchase committee members",
+        "group_by": "vendor",
+        "particulars": "[Bill No. {invoice_no}][ — {remarks}]",
+        "numbering": {"enabled": True, "prefix": "", "next": 1, "pad": 3},
+        "dated": "export_date",
+    }),
+    "is_default": 0,
+    "is_system": 0,
+}

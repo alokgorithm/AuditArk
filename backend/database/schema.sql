@@ -163,6 +163,8 @@ CREATE TABLE IF NOT EXISTS export_templates (
     logo_layout             TEXT DEFAULT 'stacked' CHECK(logo_layout IN ('stacked', 'parallel')),
     logo_width              INTEGER DEFAULT 80,
     is_double_page          INTEGER DEFAULT 0,
+    layout                  TEXT DEFAULT 'table',  -- 'table' | 'voucher'
+    voucher_json            TEXT,                  -- voucher settings (see services/voucher_service.py)
 
     -- Management
     is_default              INTEGER DEFAULT 0,

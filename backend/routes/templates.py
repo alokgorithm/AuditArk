@@ -32,6 +32,18 @@ def create_template(tpl: TemplateCreate):
         except Exception as e:
             raise HTTPException(status_code=400, detail=str(e))
 
+@router.get("/meta/voucher")
+def voucher_options():
+    """Defaults, Particulars suggestions and placeholders for the voucher format editor."""
+    from services import voucher_service
+    return {
+        "defaults": voucher_service.DEFAULT_VOUCHER,
+        "particulars_suggestions": voucher_service.PARTICULARS_SUGGESTIONS,
+        "placeholders": voucher_service.PLACEHOLDERS,
+        "text_placeholders": ["amount", "amount_words", "vendor", "voucher_no", "dated", "bill_count"],
+    }
+
+
 @router.get("/default", response_model=TemplateResponse)
 def get_default_template():
     """Get the current default export template."""
@@ -205,8 +217,15 @@ def preview_template(tpl: TemplateCreate):
     }
     
     try:
-        renderer = TemplatePDFRenderer(tpl.model_dump(), receipts, mock_context)
-        pdf_buf = renderer.render()
+        if tpl.layout == "voucher":
+            from services import voucher_service
+            data = tpl.model_dump()
+            cfg = voucher_service.load_config(data)
+            vouchers = voucher_service.build_vouchers(receipts, cfg)[:2]  # preview only; numbers not saved
+            pdf_buf = voucher_service.render_pdf(data, vouchers)
+        else:
+            renderer = TemplatePDFRenderer(tpl.model_dump(), receipts, mock_context)
+            pdf_buf = renderer.render()
         return StreamingResponse(
             pdf_buf,
             media_type="application/pdf",

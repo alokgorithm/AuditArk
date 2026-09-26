@@ -242,6 +242,8 @@ class TemplateCreate(BaseModel):
     logo_layout: Optional[str] = "stacked"
     logo_width: Optional[int] = 80
     is_double_page: Optional[int] = 0
+    layout: Optional[str] = "table"       # "table" | "voucher"
+    voucher_json: Optional[str] = None     # voucher settings, see services/voucher_service.py
     
     is_default: Optional[int] = 0
     is_system: Optional[int] = 0
@@ -290,6 +292,8 @@ class TemplateUpdate(BaseModel):
     logo_layout: Optional[str] = None
     logo_width: Optional[int] = None
     is_double_page: Optional[int] = None
+    layout: Optional[str] = None
+    voucher_json: Optional[str] = None
     
     is_default: Optional[int] = None
     is_system: Optional[int] = None
@@ -333,6 +337,8 @@ class TemplateResponse(BaseModel):
     logo_layout: str
     logo_width: int
     is_double_page: int
+    layout: Optional[str] = "table"
+    voucher_json: Optional[str] = None
     
     is_default: int
     is_system: int

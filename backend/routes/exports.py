@@ -102,170 +102,134 @@ def export_pdf(req: PDFExportRequest):
         return {"status": "error", "message": str(e)}
 
 
-@router.get("/excel/v2")
-def download_excel_v2(
-    template_id: Optional[int] = Query(None),
-    columns: Optional[str] = Query(None, description="JSON array of column overrides"),
-    vendor: Optional[str] = Query(None),
-    month: Optional[int] = Query(None),
-    year: Optional[int] = Query(None),
-    hostel_no: Optional[int] = Query(None),
-    batch_id: Optional[int] = Query(None),
-    category: Optional[str] = Query(None),
-    date_from: Optional[str] = Query(None),
-    date_to: Optional[str] = Query(None),
+# ── Template-driven exports (v2) ───────────────────────────────────────────
+# One code path for PDF / Excel / CSV. The chosen template's `layout` decides
+# the shape: "table" (column report) or "voucher" (purchase voucher form).
+
+_MEDIA = {
+    "pdf": ("application/pdf", "pdf"),
+    "excel": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"),
+    "csv": ("text/csv; charset=utf-8", "csv"),
+}
+
+
+def _template_export(
+    fmt: str, template_id, columns, filters: dict,
+    group_by: Optional[str] = None, start_no: Optional[int] = None, commit_numbers: bool = True,
 ):
-    from fastapi import HTTPException
+    import csv
+    import io
     import json
-    
-    filters = {k: v for k, v in dict(
-        vendor=vendor, month=month, year=year, hostel_no=hostel_no,
-        batch_id=batch_id, category=category, date_from=date_from, date_to=date_to,
-    ).items() if v is not None}
-    
+    from fastapi import HTTPException
+    from services import voucher_service
+    from services.query_engine import query_receipts
+    from services.template_context import build_export_context
+    from services.template_service import get_template, get_default_template
+
+    filters = {k: v for k, v in filters.items() if v is not None}
     with get_db() as conn:
-        from services.query_engine import query_receipts
         count, receipts = query_receipts(conn, **filters)
-        
-        # Resolve Template
-        from services.template_service import get_template, get_default_template
-        template = None
-        if template_id is not None:
-            template = get_template(conn, template_id)
-        if not template:
-            template = get_default_template(conn)
-            
+        template = get_template(conn, template_id) if template_id is not None else None
+        template = template or get_default_template(conn)
         if not template:
             raise HTTPException(status_code=404, detail="No export templates found.")
-            
-        # Support export-time dynamic column overrides
-        if columns:
-            try:
-                parsed_cols = json.loads(columns)
-                if isinstance(parsed_cols, list) and len(parsed_cols) > 0:
-                    template = dict(template)  # convert to editable dict
-                    template["table_columns_json"] = columns
-            except Exception:
-                pass
-                
-        # Build Context
-        from services.template_context import build_export_context
-        context = build_export_context(conn, receipts, filters)
-        
-        # Render dynamic Excel workbook
-        from services.template_excel_renderer import TemplateExcelRenderer
+        template = dict(template)
+
         try:
-            renderer = TemplateExcelRenderer(template, receipts, context)
-            buf = renderer.render()
+            if template.get("layout") == "voucher":
+                cfg = voucher_service.load_config(template)
+                if group_by in ("vendor", "bill"):
+                    cfg["group_by"] = group_by
+                vouchers = voucher_service.build_vouchers(receipts, cfg, start_no=start_no)
+                template["voucher_json"] = json.dumps(cfg)
+                if fmt == "pdf":
+                    buf = voucher_service.render_pdf(template, vouchers)
+                elif fmt == "excel":
+                    buf = voucher_service.render_excel(template, vouchers)
+                else:
+                    buf = voucher_service.render_csv(vouchers)
+                if commit_numbers and vouchers and cfg["numbering"].get("enabled"):
+                    _save_next_voucher_number(conn, template["id"],
+                                              voucher_service.next_number_after(vouchers, cfg, start_no))
+            else:
+                if columns:
+                    try:
+                        parsed = json.loads(columns)
+                        if isinstance(parsed, list) and parsed:
+                            template["table_columns_json"] = columns
+                    except ValueError:
+                        pass
+                context = build_export_context(conn, receipts, filters)
+                if fmt == "pdf":
+                    from services.template_pdf_renderer import TemplatePDFRenderer
+                    buf = TemplatePDFRenderer(template, receipts, context).render()
+                elif fmt == "excel":
+                    from services.template_excel_renderer import TemplateExcelRenderer
+                    buf = TemplateExcelRenderer(template, receipts, context).render()
+                else:
+                    cols = json.loads(template.get("table_columns_json") or "[]")
+                    text = io.StringIO()
+                    writer = csv.writer(text)
+                    writer.writerow([c.get("label") or c.get("field") for c in cols])
+                    for i, r in enumerate(receipts, 1):
+                        writer.writerow([i if c.get("field") == "row_num" else r.get(c.get("field"), "")
+                                         for c in cols])
+                    buf = io.BytesIO(text.getvalue().encode("utf-8-sig"))
+        except HTTPException:
+            raise
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Excel generation failed: {str(e)}")
-            
-        # Write export history log
+            raise HTTPException(status_code=500, detail=f"{fmt.upper()} generation failed: {e}")
+
         try:
             conn.execute(
-                """
-                INSERT INTO export_history (template_id, export_format, filters_json, receipt_count, file_path)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (template["id"], "excel", json.dumps(filters), count, "in-memory")
+                "INSERT INTO export_history (template_id, export_format, filters_json, receipt_count, file_path) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (template["id"], fmt, json.dumps(filters), count, "in-memory"),
             )
-            conn.commit()
         except Exception:
-            pass # resilient history logging
-            
-    # Format a professional filename
-    clean_name = template.get("template_name", "export").replace(" ", "_").lower()
-    filename = f"{clean_name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
-    from datetime import datetime  # Ensure datetime is imported for formatting if needed
-    
-    # Let's import datetime at module level or inside route
-    filename = f"{clean_name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
-    
-    return StreamingResponse(
-        buf,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename={filename}"},
-    )
+            pass  # history is best-effort
+
+    media, ext = _MEDIA[fmt]
+    clean_name = (template.get("template_name") or "export").replace(" ", "_").lower()
+    filename = f"{clean_name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.{ext}"
+    return StreamingResponse(buf, media_type=media,
+                             headers={"Content-Disposition": f"attachment; filename={filename}"})
 
 
-@router.get("/pdf/v2")
-def download_pdf_v2(
-    template_id: Optional[int] = Query(None),
-    columns: Optional[str] = Query(None, description="JSON array of column overrides"),
-    vendor: Optional[str] = Query(None),
-    month: Optional[int] = Query(None),
-    year: Optional[int] = Query(None),
-    hostel_no: Optional[int] = Query(None),
-    batch_id: Optional[int] = Query(None),
-    category: Optional[str] = Query(None),
-    date_from: Optional[str] = Query(None),
-    date_to: Optional[str] = Query(None),
-):
-    from fastapi import HTTPException
+def _save_next_voucher_number(conn, template_id: int, next_no: int):
+    """Persist the voucher counter (state, so allowed even on built-in templates)."""
     import json
-    from datetime import datetime
-    
-    filters = {k: v for k, v in dict(
-        vendor=vendor, month=month, year=year, hostel_no=hostel_no,
-        batch_id=batch_id, category=category, date_from=date_from, date_to=date_to,
-    ).items() if v is not None}
-    
-    with get_db() as conn:
-        from services.query_engine import query_receipts
-        count, receipts = query_receipts(conn, **filters)
-        
-        # Resolve Template
-        from services.template_service import get_template, get_default_template
-        template = None
-        if template_id is not None:
-            template = get_template(conn, template_id)
-        if not template:
-            template = get_default_template(conn)
-            
-        if not template:
-            raise HTTPException(status_code=404, detail="No export templates found.")
-            
-        # Support export-time dynamic column overrides
-        if columns:
-            try:
-                parsed_cols = json.loads(columns)
-                if isinstance(parsed_cols, list) and len(parsed_cols) > 0:
-                    template = dict(template)  # convert to editable dict
-                    template["table_columns_json"] = columns
-            except Exception:
-                pass
-                
-        # Build Context
-        from services.template_context import build_export_context
-        context = build_export_context(conn, receipts, filters)
-        
-        # Render dynamic PDF document
-        from services.template_pdf_renderer import TemplatePDFRenderer
-        try:
-            renderer = TemplatePDFRenderer(template, receipts, context)
-            buf = renderer.render()
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=f"PDF generation failed: {str(e)}")
-            
-        # Write export history log
-        try:
-            conn.execute(
-                """
-                INSERT INTO export_history (template_id, export_format, filters_json, receipt_count, file_path)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (template["id"], "pdf", json.dumps(filters), count, "in-memory")
-            )
-            conn.commit()
-        except Exception:
-            pass # resilient history logging
-            
-    clean_name = template.get("template_name", "export").replace(" ", "_").lower()
-    filename = f"{clean_name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf"
-    
-    return StreamingResponse(
-        buf,
-        media_type="application/pdf",
-        headers={"Content-Disposition": f"attachment; filename={filename}"},
-    )
+    row = conn.execute("SELECT voucher_json FROM export_templates WHERE id = ?", (template_id,)).fetchone()
+    try:
+        data = json.loads(row["voucher_json"] or "{}") if row else {}
+    except ValueError:
+        data = {}
+    data.setdefault("numbering", {})["next"] = next_no
+    conn.execute("UPDATE export_templates SET voucher_json = ? WHERE id = ?", (json.dumps(data), template_id))
 
+
+def _export_route(fmt: str):
+    def route(
+        template_id: Optional[int] = Query(None),
+        columns: Optional[str] = Query(None, description="JSON array of column overrides (table layout)"),
+        vendor: Optional[str] = Query(None),
+        month: Optional[int] = Query(None),
+        year: Optional[int] = Query(None),
+        hostel_no: Optional[int] = Query(None),
+        batch_id: Optional[int] = Query(None),
+        category: Optional[str] = Query(None),
+        date_from: Optional[str] = Query(None),
+        date_to: Optional[str] = Query(None),
+        group_by: Optional[str] = Query(None, description="voucher layout: 'vendor' or 'bill'"),
+        start_no: Optional[int] = Query(None, description="voucher layout: first voucher number"),
+        commit_numbers: bool = Query(True, description="voucher layout: save the next number"),
+    ):
+        filters = dict(vendor=vendor, month=month, year=year, hostel_no=hostel_no, batch_id=batch_id,
+                       category=category, date_from=date_from, date_to=date_to)
+        return _template_export(fmt, template_id, columns, filters, group_by, start_no, commit_numbers)
+    return route
+
+
+router.add_api_route("/excel/v2", _export_route("excel"), methods=["GET"])
+router.add_api_route("/pdf/v2", _export_route("pdf"), methods=["GET"])
+router.add_api_route("/csv/v2", _export_route("csv"), methods=["GET"])

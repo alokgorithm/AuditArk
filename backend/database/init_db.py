@@ -26,6 +26,7 @@ def init_db():
 
         # Seed system templates if not present
         _seed_system_templates(conn)
+        _seed_voucher_template(conn)
 
     print("Database initialized.")
 
@@ -280,8 +281,28 @@ def _run_migrations(conn):
         if "is_double_page" not in tpl_cols:
             conn.execute("ALTER TABLE export_templates ADD COLUMN is_double_page INTEGER DEFAULT 0")
             print("  Migration: added 'is_double_page' column to export_templates")
+        if "layout" not in tpl_cols:
+            conn.execute("ALTER TABLE export_templates ADD COLUMN layout TEXT DEFAULT 'table'")
+            print("  Migration: added 'layout' column to export_templates")
+        if "voucher_json" not in tpl_cols:
+            conn.execute("ALTER TABLE export_templates ADD COLUMN voucher_json TEXT")
+            print("  Migration: added 'voucher_json' column to export_templates")
 
     conn.commit()
+
+
+def _seed_voucher_template(conn):
+    """Add the purchase-voucher format once (also to existing databases).
+
+    Tracked by a settings flag rather than by name, so a user who deletes or
+    renames it doesn't get it back on the next start.
+    """
+    if conn.execute("SELECT 1 FROM user_settings WHERE key = 'seeded_voucher_template'").fetchone():
+        return
+    from database.seed_templates import VOUCHER_TEMPLATE
+    from services.template_service import create_template
+    create_template(conn, dict(VOUCHER_TEMPLATE))
+    conn.execute("INSERT INTO user_settings (key, value) VALUES ('seeded_voucher_template', '1')")
 
 
 def _seed_system_templates(conn):
