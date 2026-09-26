@@ -97,6 +97,9 @@ def score_one(truth: dict, pred: dict) -> dict:
     if truth.get("date"):
         accepted = {truth["date"], *truth.get("date_alt", [])}
         res["date"] = bool(candidate_dates(pred.get("date")) & accepted)
+    if truth.get("invoice_no"):
+        norm = lambda v: re.sub(r"[^A-Z0-9]", "", str(v or "").upper())
+        res["invoice_no"] = bool(norm(pred.get("invoice_no"))) and norm(pred.get("invoice_no")) == norm(truth["invoice_no"])
     if truth.get("vendor"):
         got = norm_name(pred.get("vendor"))
         res["vendor"] = len(got) >= 3 and any(
@@ -132,15 +135,16 @@ def main():
     w = lines.append
 
     w("## Overall accuracy\n")
-    w("| Pipeline | Grand total | Date | Vendor | All 3 fields right* | Avg sec / receipt | Model load |")
-    w("|---|---|---|---|---|---|---|")
+    w("| Pipeline | Grand total | Date | Vendor | Invoice no. | All 3 fields right* | Avg sec / receipt | Model load |")
+    w("|---|---|---|---|---|---|---|---|")
     for name, run in runs.items():
         s = scored[name]
         cells = []
-        for field in ("total", "date", "vendor"):
+        for field in ("total", "date", "vendor", "invoice_no"):
             vals = [r[field] for r in s.values() if field in r]
             cells.append(pct(sum(vals), len(vals)))
-        full = [all(r.values()) for f, r in s.items() if len(r) == 3]
+        full = [all(r[k] for k in ("total", "date", "vendor")) for r in s.values()
+                if all(k in r for k in ("total", "date", "vendor"))]
         secs = [r.get("seconds", 0) for r in run["results"].values()]
         w(f"| {PIPELINE_LABELS[name]} | {' | '.join(cells)} | {pct(sum(full), len(full))} | "
           f"{sum(secs) / len(secs):.2f}s | {run['load_seconds']}s |")

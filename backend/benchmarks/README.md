@@ -46,6 +46,11 @@ The Doctr pipeline needs the `D:/DATAset` venv (python-doctr + torch) and `D:/DA
 
 Phone photos of Parkash Brothers GST bills: every pipeline gets 20/22 totals (91%).
 
+**Bill / invoice numbers** (added later; 39 receipts in `images` have a readable number): 33% before
+the invoice-number fix, **90% after** (all 22 Parkash Brothers bills now correct; 0 regressions;
+PDF set unchanged at 99.9%). The cause was OCR placing ":PB-B-11476" on the line *above* "Invoice No.",
+and a last-resort rule accepting numbers after "Account No." (the bank account was printed as the bill number).
+
 **Handwritten receipts** (`handwritten`, 26 receipts)
 
 | Pipeline | Grand total | Date | Vendor | Sec / receipt |

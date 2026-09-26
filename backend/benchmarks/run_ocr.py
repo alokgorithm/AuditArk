@@ -35,6 +35,7 @@ def _pick(fields: dict) -> dict:
         "vendor": fields.get("vendor_name"),
         "date": fields.get("date"),
         "total": fields.get("grand_total"),
+        "invoice_no": fields.get("invoice_number"),
     }
 
 

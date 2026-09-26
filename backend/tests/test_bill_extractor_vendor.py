@@ -46,3 +46,21 @@ def test_field_label_without_value_is_not_vendor():
     """OCR often splits "Discount (10%):" from its amount."""
     lines = ["SuperStore", "INVOICE", "Discount (10%):", "Ship Mode:", "Total:", "$50.10"]
     assert vendor(lines) == "Superstore"
+
+
+def invoice(lines):
+    return BillEngine.extract(lines, " ".join(lines), fields=ALL_FIELD_NAMES)["invoice_number"]
+
+
+@pytest.mark.parametrize("lines, expected", [
+    # OCR puts the value one line above its label, with a full-width colon
+    (["PARKASH BROTHERS", "：PB-B-11476", "Invoice No.", "Party Details:", "Dated", "：02-02-2026",
+      "Bank Details : Account No.: 50200064571678, IFS Code: HDFC0000302"], "PB-B-11476"),
+    (["Tax Invoice", "Invoice No.", "SHB/456/20", "Dated", "20-Dec-20"], "SHB/456/20"),
+    (["INVOICE", "Invoice No: KT-2291", "Date: 14/02/2026"], "KT-2291"),
+    (["SuperStore", "INVOICE", "# 36258", "Date: Mar 06 2012"], "36258"),
+    # Only an account number and a vehicle number — no invoice number at all
+    (["SHARMA STORE", "Vehicle No. HR07AB1234", "Account No.: 50200064571678"], None),
+])
+def test_invoice_number(lines, expected):
+    assert invoice(lines) == expected

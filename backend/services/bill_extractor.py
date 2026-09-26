@@ -317,16 +317,54 @@ def extract_vendor(sorted_lines: List[str], flat: str, numbers: List[float]) -> 
     return None
 
 
+# "Invoice No.", "Bill No", "Receipt Number", "Vr. No.", "Invoice #" ...
+_RE_INVOICE_LABEL = re.compile(
+    r"\b(?:tax\s*)?(?:invoice|inv|bill|receipt|voucher|vr)\s*\.?\s*(?:no|number|num|#)\b\.?", re.I)
+# ...but not these, which label other numbers
+_RE_OTHER_NO_LABEL = re.compile(
+    r"(?:e\s*-?\s*way|account|a/?c|mobile|phone|vehicle|gr\s*/?\s*rr|lr|challan|order|po|ack)\s*\.?\s*(?:bill\s*)?(?:no|number)",
+    re.I)
+# A line that holds only a value, e.g. ":PB-B-11476" (OCR often splits it from its label)
+_RE_VALUE_ONLY = re.compile(r"^[\s:：#.\-]*([A-Z0-9][A-Z0-9/_.\-]{1,24})\s*$", re.I)
+_RE_DATE_LIKE = re.compile(r"^\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}$")
+
+
+def _valid_invoice(val: str) -> Optional[str]:
+    val = re.sub(r"\s+", "", val).strip(".:,;：-")
+    lower = val.lower()
+    if (len(val) < 2 or not any(c.isdigit() for c in val)
+            or lower in _INVOICE_STOP_WORDS or lower.startswith("gst")
+            or _RE_DATE_LIKE.match(val)
+            or (val.isdigit() and len(val) > 12)):  # bank accounts / phone numbers
+        return None
+    return val.upper()
+
+
 def extract_invoice_number(sorted_lines: List[str], flat: str, numbers: List[float]) -> Optional[str]:
+    # 1. A labelled value: on the label's own line, or on a neighbouring line that
+    #    holds only a value (OCR frequently puts ":PB-B-11476" just above "Invoice No.").
+    for i, line in enumerate(sorted_lines):
+        label = _RE_INVOICE_LABEL.search(line)
+        if not label or _RE_OTHER_NO_LABEL.search(line[:label.end()]):
+            continue
+        rest = re.match(r"^[\s:：#.\-]*([A-Z0-9][A-Z0-9/_.\-]{1,24})", line[label.end():], re.I)
+        if rest and (val := _valid_invoice(rest.group(1))):
+            return val
+        for j in (i - 1, i + 1, i - 2, i + 2):
+            if 0 <= j < len(sorted_lines) and not _RE_INVOICE_LABEL.search(sorted_lines[j]):
+                only = _RE_VALUE_ONLY.match(sorted_lines[j])
+                if only and (val := _valid_invoice(only.group(1))):
+                    return val
+
+    # 2. Code-shaped patterns anywhere in the text, skipping values that follow
+    #    labels for other numbers (Account No., Mobile No., Vehicle No., ...).
     for pattern in _INVOICE_PATTERNS:
-        match = pattern.search(flat)
-        if match:
-            val = match.group(1).strip().rstrip(".:,;")
-            val = re.sub(r"\s+", "", val)
-            if len(val) >= 3:
-                lower = val.lower()
-                if lower not in _INVOICE_STOP_WORDS and not lower.startswith("gst"):
-                    return val.upper()
+        for match in pattern.finditer(flat):
+            if _RE_OTHER_NO_LABEL.search(flat[max(0, match.start() - 25):match.start(1)]):
+                continue
+            val = _valid_invoice(match.group(1)) if len(match.group(1).strip()) >= 3 else None
+            if val:
+                return val
     return None
 
 
