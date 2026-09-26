@@ -89,3 +89,9 @@ is only accepted when "Balance Due" and the totals block agree — independent o
 
 Caveats: small sets (46 + 26), labelled by one person; handwritten receipts are mostly non-Indian.
 Add more real customer receipts (with permission) to make the numbers more reliable.
+
+**Tax / sub total** (added 27 Sep 2026; `cache_ocr_lines.py` + `check_amounts.py` re-run the rules on cached OCR text).
+On GST bills "Total Tax" is a column heading of the HSN table, so the tax read was the first row's taxable
+amount (e.g. 900.00 instead of 363.20). Now, when sub total + tax ≠ grand total, the difference is used if that
+number is printed on the bill. Receipts whose sub total + tax = grand total: **20/45 → 30/45**; all 10 changed
+values are corrections (checked on the bills), and the 992 PDF invoices are unchanged.

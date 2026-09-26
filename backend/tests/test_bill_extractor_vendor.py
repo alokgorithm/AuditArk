@@ -64,3 +64,13 @@ def invoice(lines):
 ])
 def test_invoice_number(lines, expected):
     assert invoice(lines) == expected
+
+
+def test_email_is_not_the_vendor():
+    # Real OCR order of a handwritten US invoice
+    assert vendor(["Denise Bollinger", "bollinger1951@gmail.com", "Bill to:", "Geauga County Court of Common Pleas",
+                   "INVOICE", "Probate/JuvenileDivision", "231Main St Ste200"]) == "Denise Bollinger"
+
+
+def test_ocr_joined_words_are_split_but_brands_kept():
+    assert vendor(["MAKE CHECKS PAYABLE TO:", "NewYorkMedical Group", "PO BOX 202"]) == "New York Medical Group"

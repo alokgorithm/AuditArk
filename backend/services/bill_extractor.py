@@ -263,6 +263,10 @@ def extract_vendor(sorted_lines: List[str], flat: str, numbers: List[float]) -> 
             return labelled.group(1).strip()
         if len(cleaned) < 3 or len(cleaned) > 80:
             continue
+        # An email or web address is contact info, not the name (".com" also looks like a company suffix).
+        if ("@" in cleaned or re.search(r"\bwww\.|https?://|\.(?:com|in|org|net)\b", cleaned, re.I)
+                or cleaned.strip(". ").lower() in {"com", "org", "net"}):
+            continue
         if _RE_JUNK_ONLY.match(cleaned):
             continue
         if _RE_NOISE_WORDS.search(cleaned) and len(cleaned) < 15:
@@ -314,7 +318,13 @@ def extract_vendor(sorted_lines: List[str], flat: str, numbers: List[float]) -> 
         candidates.sort(key=lambda x: x[0], reverse=True)
         best = candidates[0][1]
         best = re.sub(r",\s*(?:Bangalore|Mumbai|Delhi|Chennai|Kolkata|Pune|India|USA|UK)$", "", best, flags=re.I).strip()
-        return best.upper() if best.isupper() else best.title()
+        if best.isupper():
+            return best
+        # OCR often drops spaces: "NewYorkMedical Group" -> "New York Medical Group". Short
+        # camel-case words are usually brand names ("SuperStore", "PayPal"), so leave those.
+        best = re.sub(r"\b[A-Za-z]{12,}\b",
+                      lambda m: re.sub(r"(?<=[A-Za-z][a-z]{2})(?=[A-Z][a-z]{2})", " ", m.group(0)), best)
+        return best.title()
     return None
 
 
@@ -539,6 +549,49 @@ def extract_total_tax(sorted_lines: List[str], flat: str, numbers: List[float]) 
         if 0.01 <= computed < grand * 0.50:
             return computed
     return 0.00
+
+
+def _reconcile_amounts(result: dict, numbers: List[float], sorted_lines: List[str], flat: str) -> None:
+    """Make sub total + tax agree with the grand total when the bill itself backs it up.
+
+    On GST bills "Total Tax" is usually a column heading of the HSN summary
+    table, so the number read after it is the first row's taxable amount, not
+    the tax. When sub + tax != grand, the difference is used instead — but only
+    if that figure is actually printed on the bill (e.g. the table's Total row).
+    """
+    grand, sub, tax = result.get("grand_total"), result.get("sub_total"), result.get("total_tax")
+    if not grand or "total_tax" not in result:
+        return
+    shipping = extract_shipping_amount(sorted_lines, flat, numbers) or 0.0
+    discount = extract_discount(sorted_lines, flat, numbers) or 0.0
+
+    def agrees(s, t):
+        return s is not None and t is not None and abs(s + t + shipping - discount - grand) <= 1.0
+
+    # Whole numbers as printed ("1,779.66", "363.20") — not digits inside a longer number.
+    tokens = []
+    for m in re.finditer(r"(?<![\d.,])\d{1,3}(?:,\d{2,3})*(?:\.\d{1,2})?(?![\d,]|\.\d)|(?<![\d.,])\d+\.\d{2}(?!\d)", flat):
+        try:
+            tokens.append(float(m.group(0).replace(",", "")))
+        except ValueError:
+            pass
+
+    def printed(value):
+        """The printed number closest to value (bills round the grand total), if any."""
+        close = [n for n in tokens if abs(n - value) <= 1.0]
+        return min(close, key=lambda n: abs(n - value)) if close else None
+
+    if agrees(sub, tax):
+        return
+    if sub and sub < grand:
+        found = printed(grand - sub - shipping + discount)
+        if found is not None and 0 < found < grand * 0.5:
+            result["total_tax"] = round(found, 2)
+            return
+    if tax and "sub_total" in result and tax < grand * 0.5:
+        found = printed(grand - tax - shipping + discount)
+        if found is not None and grand * 0.5 <= found < grand:
+            result["sub_total"] = round(found, 2)
 
 
 def extract_discount(sorted_lines: List[str], flat: str, numbers: List[float]) -> Optional[float]:
@@ -980,6 +1033,7 @@ class BillEngine:
             else:
                 result[field] = None
 
+        _reconcile_amounts(result, all_numbers, sorted_lines, flat)
         return dict(result)
 
     def process_image(self, image_path, fields: Optional[List[str]] = None,

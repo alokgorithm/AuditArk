@@ -58,3 +58,26 @@ def test_implausible_tax_is_ignored():
     # OCR read a whole HSN tax table as one number; it can't be tax on a 9,770 bill
     text = "Grand Total 9,770.00  Total Tax 40590205.00  Sub Total 9604.28"
     assert tax(text) == 165.72
+
+
+def test_hsn_table_heading_is_not_the_tax():
+    # Real OCR of a Parkash Brothers GST bill. "Total Tax" is a column heading there, and the
+    # first number under it is a row's taxable amount (900.00). The real tax (363.20) is printed
+    # in the table's Total row and is what makes Taxable + Tax = Grand Total.
+    import json
+    from pathlib import Path
+    lines = json.loads((Path(__file__).parent / "data" / "ocr_parkash_pb_b_11699.json").read_text(encoding="utf-8"))["lines"]
+    r = engine.extract(lines, " ".join(lines), fields=ALL_FIELD_NAMES)
+    assert (r["grand_total"], r["sub_total"], r["total_tax"]) == (3900.0, 3536.8, 363.2)
+
+
+def test_rate_is_not_the_tax_amount():
+    # "Tax 8%" — the 8 is the rate; 72.80 is printed and makes 910 + 72.80 = 982.80
+    text = "Subtotal 910.00  Tax 8%  72.80  Total 982.80"
+    assert tax(text) == 72.8
+
+
+def test_labelled_tax_kept_when_difference_is_not_printed():
+    # 1,200 - 1,000 = 200 appears nowhere on the bill, so the labelled 150 stays
+    text = "Sub Total 1,000.00  Total Tax 150.00  Grand Total 1,200.00"
+    assert tax(text) == 150.0
