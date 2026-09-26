@@ -292,6 +292,9 @@ def _run_migrations(conn):
             conn.execute("ALTER TABLE export_templates ADD COLUMN category TEXT DEFAULT 'statements'")
             conn.execute("UPDATE export_templates SET category = 'vouchers' WHERE layout = 'voucher'")
             print("  Migration: added 'category' column to export_templates")
+        if "source_file" not in tpl_cols:
+            conn.execute("ALTER TABLE export_templates ADD COLUMN source_file TEXT")
+            print("  Migration: added 'source_file' column to export_templates")
 
     conn.commit()
 

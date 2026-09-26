@@ -11,6 +11,7 @@ caller renders them to an image and runs normal OCR.
 
 import io
 import re
+import threading
 
 import pypdfium2 as pdfium
 from PIL import Image
@@ -18,6 +19,11 @@ from PIL import Image
 MAX_PAGES = 5            # invoices are short; caps work on huge PDFs
 RENDER_SCALE = 2.0       # 144 dpi — sharp enough for OCR and on-screen review
 MIN_TEXT_CHARS = 20      # fewer alphanumerics than this = treat as scanned
+
+# PDFium is not thread-safe, and FastAPI runs requests on a thread pool
+# (several uploads or gallery thumbnails at once). Every use of pypdfium2 —
+# open, read, render, close — must hold this lock, or the process can crash.
+PDFIUM_LOCK = threading.RLock()
 
 _RE_SPLIT_DECIMAL = re.compile(r"(\d)\s+([.,]\d)")
 _RE_SPLIT_THOUSANDS = re.compile(r"(\d)\s*,\s+(\d{3})\b")

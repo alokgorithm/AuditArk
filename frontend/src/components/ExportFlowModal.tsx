@@ -34,7 +34,7 @@ interface ExportFlowModalProps {
 export default function ExportFlowModal({ isOpen, onClose, filters }: ExportFlowModalProps) {
   const [activeStep, setActiveStep] = useState<number>(1);
   const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(null);
-  const [exportFormat, setExportFormat] = useState<'pdf' | 'excel' | 'csv'>('pdf');
+  const [chosenFormat, setExportFormat] = useState<'pdf' | 'excel' | 'csv'>('pdf');
   const [columns, setColumns] = useState<(TableColumnDef & { enabled: boolean })[]>([]);
   // Voucher options edited for this export; they reset when another format is picked.
   const [voucherOpts, setVoucherOpts] = useState<{
@@ -71,6 +71,9 @@ export default function ExportFlowModal({ isOpen, onClose, filters }: ExportFlow
   }, [selectedTemplateId, templates]);
 
   const isVoucher = selectedTemplate?.layout === 'voucher';
+  // A template made from the user's own Excel form can only produce Excel.
+  const isExcelFile = selectedTemplate?.layout === 'excel_file';
+  const exportFormat = isExcelFile ? 'excel' : chosenFormat;
   const voucherCfg = useMemo(
     () => (isVoucher && voucherMeta ? mergeVoucherConfig(voucherMeta.defaults, selectedTemplate?.voucher_json) : null),
     [isVoucher, voucherMeta, selectedTemplate],
@@ -470,14 +473,19 @@ export default function ExportFlowModal({ isOpen, onClose, filters }: ExportFlow
             <div className="flex flex-col gap-5 h-full justify-center">
               <div>
                 <h3 className="text-sm font-bold text-slate-800">Choose Output File Format</h3>
-                <p className="text-xs text-slate-400 mt-0.5">Ready to render! Select your preferred output document type.</p>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  {isExcelFile
+                    ? 'This template fills your own Excel form, so the export is an Excel file.'
+                    : 'Ready to render! Select your preferred output document type.'}
+                </p>
               </div>
 
               <div className="grid grid-cols-3 gap-4">
                 {/* PDF Option Card */}
                 <div
-                  onClick={() => setExportFormat('pdf')}
-                  className={`border rounded-2xl p-5 cursor-pointer transition-all duration-200 flex flex-col items-center text-center gap-3 select-none ${
+                  onClick={() => !isExcelFile && setExportFormat('pdf')}
+                  title={isExcelFile ? 'This template is your own Excel form, so it exports as Excel' : undefined}
+                  className={`border rounded-2xl p-5 transition-all duration-200 flex flex-col items-center text-center gap-3 select-none ${isExcelFile ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'} ${
                     exportFormat === 'pdf'
                       ? 'border-[#1F4E79] bg-slate-50/50 shadow-md ring-1 ring-[#1F4E79]/20'
                       : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50/20'
@@ -518,8 +526,9 @@ export default function ExportFlowModal({ isOpen, onClose, filters }: ExportFlow
 
                 {/* CSV Option Card */}
                 <div
-                  onClick={() => setExportFormat('csv')}
-                  className={`border rounded-2xl p-5 cursor-pointer transition-all duration-200 flex flex-col items-center text-center gap-3 select-none ${
+                  onClick={() => !isExcelFile && setExportFormat('csv')}
+                  title={isExcelFile ? 'This template is your own Excel form, so it exports as Excel' : undefined}
+                  className={`border rounded-2xl p-5 transition-all duration-200 flex flex-col items-center text-center gap-3 select-none ${isExcelFile ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'} ${
                     exportFormat === 'csv'
                       ? 'border-[#1F4E79] bg-slate-50/50 shadow-md ring-1 ring-[#1F4E79]/20'
                       : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50/20'

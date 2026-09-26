@@ -34,9 +34,9 @@ def create_template(conn, data: Dict[str, Any]) -> Dict[str, Any]:
             footer_text, footer_page_numbers, footer_alignment, footer_height,
             table_columns_json, show_row_numbers, signatures_json,
             primary_color, font_family, font_size, is_default, is_system,
-            logo_layout, logo_width, is_double_page, layout, voucher_json, category
+            logo_layout, logo_width, is_double_page, layout, voucher_json, category, source_file
         ) VALUES (
-            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         )
     """
     cursor = conn.execute(
@@ -76,6 +76,7 @@ def create_template(conn, data: Dict[str, Any]) -> Dict[str, Any]:
             data.get("layout") or "table",
             data.get("voucher_json"),
             data.get("category") or ("vouchers" if data.get("layout") == "voucher" else "statements"),
+            data.get("source_file"),
         )
     )
     conn.commit()
@@ -110,7 +111,7 @@ def update_template(conn, template_id: int, data: Dict[str, Any]) -> Optional[Di
         "footer_text", "footer_page_numbers", "footer_alignment", "footer_height",
         "table_columns_json", "show_row_numbers", "signatures_json",
         "primary_color", "font_family", "font_size", "is_default",
-        "logo_layout", "logo_width", "is_double_page", "layout", "voucher_json", "category"
+        "logo_layout", "logo_width", "is_double_page", "layout", "voucher_json", "category", "source_file"
     ]
 
     for f in updatable_fields:

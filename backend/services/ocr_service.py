@@ -142,12 +142,13 @@ def process_receipt_pdf(data: bytes) -> tuple[dict, bytes, str]:
     PDF's own text layer was used (exact, no OCR) or "pdf_ocr" for scanned PDFs.
     Raises pdf_service.PdfError for unreadable files.
     """
-    pdf = pdf_service.open_pdf(data)
-    try:
-        preview_png = pdf_service.render_png(pdf)
-        lines = pdf_service.extract_lines(pdf)
-    finally:
-        pdf.close()
+    with pdf_service.PDFIUM_LOCK:
+        pdf = pdf_service.open_pdf(data)
+        try:
+            preview_png = pdf_service.render_png(pdf)
+            lines = pdf_service.extract_lines(pdf)
+        finally:
+            pdf.close()
 
     if pdf_service.has_text_layer(lines):
         full_text = " ".join(lines)

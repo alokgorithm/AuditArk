@@ -39,6 +39,8 @@ import SignatureDesigner from '../components/templates/SignatureDesigner';
 import TemplatePreview from '../components/templates/TemplatePreview';
 import VoucherSettings from '../components/templates/VoucherSettings';
 import VoucherPdfPreview from '../components/templates/VoucherPdfPreview';
+import ExcelFileSettings from '../components/templates/ExcelFileSettings';
+import ExcelFilePreview from '../components/templates/ExcelFilePreview';
 import { useToast } from '../hooks/useToast';
 
 // Default values for a blank new template
@@ -89,6 +91,7 @@ const DEFAULT_NEW_TEMPLATE: Omit<ExportTemplate, 'id' | 'created_at' | 'updated_
   is_double_page: 0,
   layout: 'table',
   voucher_json: null,
+  source_file: null,
   category: 'statements',
 
   is_default: 0
@@ -161,6 +164,7 @@ export default function TemplateBuilder() {
         is_double_page: template.is_double_page || 0,
         layout: template.layout || 'table',
         voucher_json: template.voucher_json || null,
+        source_file: template.source_file || null,
         category: template.category || 'statements'
       });
     }
@@ -227,9 +231,14 @@ export default function TemplateBuilder() {
       return;
     }
 
+    if (formState.layout === 'excel_file' && !formState.source_file) {
+      addToast('Upload your Excel form first', 'error');
+      return;
+    }
+
     // Verify column width sums
     let totalColWidth = 0;
-    try {
+    if (formState.layout !== 'excel_file') try {
       const cols = JSON.parse(formState.table_columns_json) as TableColumnDef[];
       totalColWidth = cols.reduce((sum, c) => sum + (c.width_pct || 0), 0);
     } catch {}
@@ -366,11 +375,17 @@ export default function TemplateBuilder() {
                   <div className="flex flex-col gap-1.5">
                     <label className="text-xs font-bold text-slate-700 uppercase tracking-wider">Format Type</label>
                     <div className="flex gap-2">
-                      {([['table', 'Table report', 'Rows & columns ledger'], ['voucher', 'Purchase voucher', 'Payment form + certificate page']] as const).map(([val, title, hint]) => (
+                      {([['table', 'Table report', 'Rows & columns ledger'], ['voucher', 'Purchase voucher', 'Payment form + certificate page'], ['excel_file', 'My Excel file', 'Fill your own .xlsx form']] as const).map(([val, title, hint]) => (
                         <button
                           key={val}
                           type="button"
-                          onClick={() => handleFieldChange('layout', val)}
+                          onClick={() => setFormState(prev => ({
+                            ...prev,
+                            layout: val,
+                            ...(val === 'excel_file' ? { template_type: 'excel' as const } : {}),
+                            // voucher_json holds different settings per layout
+                            ...(val !== (prev.layout || 'table') ? { voucher_json: null } : {}),
+                          }))}
                           className={`flex flex-col items-start gap-0.5 px-3 py-2 rounded-xl border text-left flex-1 transition-all ${
                             (formState.layout || 'table') === val
                               ? 'bg-slate-100 text-[#1F4E79] border-slate-300'
@@ -398,6 +413,7 @@ export default function TemplateBuilder() {
                   </div>
 
                   {/* Template Type */}
+                  {formState.layout !== 'excel_file' && (
                   <div className="flex flex-col gap-1.5">
                     <label className="text-xs font-bold text-slate-700 uppercase tracking-wider">Supported Formats</label>
                     <div className="flex gap-2">
@@ -432,6 +448,7 @@ export default function TemplateBuilder() {
                       ))}
                     </div>
                   </div>
+                  )}
 
                   {/* Set System Default checkbox */}
                   <label className="flex items-center gap-2.5 mt-2 bg-slate-50 p-3 rounded-xl border border-slate-100 cursor-pointer">
@@ -448,7 +465,7 @@ export default function TemplateBuilder() {
                   </label>
 
                   {/* Enable Double-Page Institutional Layout */}
-                  {formState.layout !== 'voucher' && (
+                  {(formState.layout || 'table') === 'table' && (
                   <label className="flex items-center gap-2.5 bg-slate-50 p-3 rounded-xl border border-slate-100 cursor-pointer">
                     <input
                       type="checkbox"
@@ -466,6 +483,20 @@ export default function TemplateBuilder() {
               )}
             </div>
 
+            {formState.layout === 'excel_file' ? (
+              <div className="flex flex-col">
+                <div className="flex items-center gap-2 p-4 text-sm font-bold text-slate-700">
+                  <FileSpreadsheet size={16} className="text-emerald-600" />
+                  Your Excel Form
+                </div>
+                <ExcelFileSettings
+                  sourceFile={formState.source_file}
+                  optionsJson={formState.voucher_json}
+                  onSourceChange={(path) => handleFieldChange('source_file', path)}
+                  onOptionsChange={(json) => handleFieldChange('voucher_json', json)}
+                />
+              </div>
+            ) : (<>
             {/* Accordion 2: Header Section */}
             <div className="flex flex-col">
               <button
@@ -1053,6 +1084,7 @@ export default function TemplateBuilder() {
               )}
             </div>
             </>)}
+            </>)}
           </div>
         </div>
 
@@ -1060,7 +1092,9 @@ export default function TemplateBuilder() {
         <div className="flex-1 flex flex-col items-center p-8 overflow-y-auto bg-slate-100">
           {formState.layout === 'voucher'
             ? <VoucherPdfPreview template={formState} />
-            : <TemplatePreview template={formState} />}
+            : formState.layout === 'excel_file'
+              ? <ExcelFilePreview template={formState} />
+              : <TemplatePreview template={formState} />}
         </div>
       </div>
     </div>

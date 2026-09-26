@@ -295,7 +295,7 @@ function TemplateCard({ template, actions, onPreview, onSetDefault }: TemplateCa
 
         <div className="flex flex-wrap gap-1.5">
           <span className="text-[10px] font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full">
-            {isVoucher ? 'Voucher + certificate' : 'Table report'}
+            {isVoucher ? 'Voucher + certificate' : template.layout === 'excel_file' ? 'Your Excel form' : 'Table report'}
           </span>
           {(template.template_type === 'pdf' || template.template_type === 'both') && (
             <span className="flex items-center gap-1 text-[10px] font-bold text-slate-600 bg-white border border-slate-200 px-2 py-0.5 rounded-full">

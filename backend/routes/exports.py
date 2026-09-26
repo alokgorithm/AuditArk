@@ -136,7 +136,23 @@ def _template_export(
         template = dict(template)
 
         try:
-            if template.get("layout") == "voucher":
+            if template.get("layout") == "excel_file":
+                from services import excel_template_service
+                from services.template_files import _data_file
+                if fmt != "excel":
+                    raise HTTPException(status_code=400,
+                                        detail="This template is your own Excel file — export it as Excel.")
+                source = _data_file(template.get("source_file"))
+                if not source:
+                    raise HTTPException(status_code=400, detail="The Excel file for this template is missing.")
+                try:
+                    saved = json.loads(template.get("voucher_json") or "{}").get("group_by")
+                except (ValueError, AttributeError):
+                    saved = None
+                context = build_export_context(conn, receipts, filters)
+                buf = excel_template_service.fill(source, receipts, context,
+                                                  group_by="vendor" if (group_by or saved) == "vendor" else "none")
+            elif template.get("layout") == "voucher":
                 cfg = voucher_service.load_config(template)
                 if group_by in ("vendor", "bill"):
                     cfg["group_by"] = group_by

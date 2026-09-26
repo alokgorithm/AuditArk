@@ -44,6 +44,52 @@ def voucher_options():
     }
 
 
+@router.post("/excel-file")
+async def upload_excel_template(file: UploadFile = File(...)):
+    """Upload the user's own Excel form; returns where it is stored and which markers it uses."""
+    import uuid
+    from services import excel_template_service as xl
+    if not (file.filename or "").lower().endswith(".xlsx"):
+        raise HTTPException(status_code=400, detail="Please upload an Excel .xlsx file")
+    data = await file.read()
+    try:
+        report = xl.inspect(data)
+    except xl.ExcelTemplateError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    folder = Path(DATA_DIR) / "excel_templates"
+    folder.mkdir(parents=True, exist_ok=True)
+    name = f"{uuid.uuid4().hex}.xlsx"
+    (folder / name).write_bytes(data)
+    return {"path": f"/data/excel_templates/{name}", "file_name": file.filename, **report}
+
+
+@router.get("/excel-starter")
+def excel_starter_file():
+    """An example Excel form showing how {{markers}} work."""
+    from fastapi.responses import Response
+    from services.excel_template_service import starter_workbook
+    return Response(starter_workbook(),
+                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": 'attachment; filename="AuditArk_Excel_Template_Starter.xlsx"'})
+
+
+@router.get("/meta/excel")
+def excel_template_options():
+    from services.excel_template_service import GLOBAL_FIELDS, ROW_FIELDS
+    return {"row_fields": ROW_FIELDS, "global_fields": GLOBAL_FIELDS}
+
+
+@router.post("/preview-image")
+def preview_image(tpl: TemplateCreate, width: int = 520):
+    """Preview picture of an unsaved template (any layout) filled with sample bills."""
+    from fastapi.responses import Response
+    from services.template_files import TemplateFileError, render_png
+    try:
+        return Response(render_png(tpl.model_dump(), max(200, min(width, 900))), media_type="image/png")
+    except TemplateFileError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @router.post("/import", response_model=TemplateResponse)
 async def import_template_file(file: UploadFile = File(...)):
     """Add a template from an .auditark-template file (exported from this or another PC)."""
@@ -162,18 +208,18 @@ async def upload_logo(file: UploadFile = File(...)):
     ext = os.path.splitext(file.filename)[1].lower()
     if ext not in [".png", ".jpg", ".jpeg", ".gif", ".webp"]:
         raise HTTPException(status_code=400, detail="Only standard image files are allowed.")
-        
+
     # Safe filename generation to prevent directory traversal
     import uuid
     safe_filename = f"{uuid.uuid4().hex}{ext}"
     dest_path = LOGOS_DIR / safe_filename
-    
+
     try:
         with dest_path.open("wb") as buffer:
             shutil.copyfileobj(file.file, buffer)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to save logo: {str(e)}")
-        
+
     # Relative URL that Taf/React frontend can resolve and backend can locate
     logo_url = f"/data/logos/{safe_filename}"
     return {"status": "ok", "logo_url": logo_url}
@@ -185,7 +231,7 @@ def preview_template(tpl: TemplateCreate):
     from fastapi.responses import StreamingResponse
     from services.template_pdf_renderer import TemplatePDFRenderer
     from services.query_engine import query_receipts
-    
+
     # Try to fetch up to 3 real receipts from the DB to make preview authentic
     receipts = []
     try:
@@ -194,7 +240,7 @@ def preview_template(tpl: TemplateCreate):
             receipts = db_receipts[:3]
     except Exception:
         pass
-        
+
     # Standard realistic mock receipts to guarantee render if DB is empty
     if not receipts:
         receipts = [
@@ -250,7 +296,7 @@ def preview_template(tpl: TemplateCreate):
                 "place_of_supply": "Delhi"
             }
         ]
-        
+
     # Build standard mock context values
     mock_context = {
         "batch_name": "May 2026 Vendor Ledger",
@@ -262,7 +308,7 @@ def preview_template(tpl: TemplateCreate):
         "hostel_number": "Hostel No. 7",
         "batch_date_range": "02-May-2026 to 12-May-2026"
     }
-    
+
     try:
         if tpl.layout == "voucher":
             from services import voucher_service

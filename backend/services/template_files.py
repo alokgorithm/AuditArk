@@ -22,8 +22,11 @@ from config import DATA_DIR
 
 FORMAT = "auditark-template"
 VERSION = 1
-IMAGE_FIELDS = ("logo_path", "watermark_image_path")
+IMAGE_FIELDS = ("logo_path", "watermark_image_path", "source_file")
 ALLOWED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
+ALLOWED_EXTS = {"logo_path": ALLOWED_IMAGE_EXTS, "watermark_image_path": ALLOWED_IMAGE_EXTS,
+                "source_file": {".xlsx"}}
+EXCEL_DIR = Path(DATA_DIR) / "excel_templates"
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_FILE_BYTES = 20 * 1024 * 1024
 
@@ -96,15 +99,16 @@ def import_template(conn, raw: bytes) -> dict:
         embedded = images.get(field)
         if embedded:
             ext = str(embedded.get("ext", "")).lower()
-            if ext not in ALLOWED_IMAGE_EXTS:
-                raise TemplateFileError(f"Unsupported image type in template: {ext}")
+            if ext not in ALLOWED_EXTS[field]:
+                raise TemplateFileError(f"Unsupported file type in template: {ext}")
             data = base64.b64decode(embedded.get("data", ""), validate=True)
-            if len(data) > MAX_IMAGE_BYTES:
-                raise TemplateFileError("Image in template is too large")
-            LOGOS_DIR.mkdir(parents=True, exist_ok=True)
+            if len(data) > MAX_IMAGE_BYTES * 2:
+                raise TemplateFileError("File in template is too large")
+            folder, url = (EXCEL_DIR, "excel_templates") if field == "source_file" else (LOGOS_DIR, "logos")
+            folder.mkdir(parents=True, exist_ok=True)
             name = f"{uuid.uuid4().hex}{ext}"
-            (LOGOS_DIR / name).write_bytes(data)
-            tpl[field] = f"/data/logos/{name}"
+            (folder / name).write_bytes(data)
+            tpl[field] = f"/data/{url}/{name}"
         elif not (isinstance(path, str) and path.startswith("/brand/")):
             tpl[field] = None
 
@@ -163,23 +167,40 @@ def render_pdf_sample(template: dict) -> bytes:
     return TemplatePDFRenderer(template, SAMPLE_RECEIPTS, ctx).render().getvalue()
 
 
+def render_png(template: dict, width: int = 360) -> bytes:
+    """Preview image of a template (saved or unsaved) filled with the sample bills."""
+    if template.get("layout") == "excel_file":
+        from services import excel_template_service as xl
+        source = _data_file(template.get("source_file"))
+        if not source:
+            raise TemplateFileError("Upload an Excel file for this template first")
+        from services.template_context import num_to_words_indian
+        ctx = dict(SAMPLE_CONTEXT, total_amount_words=num_to_words_indian(SAMPLE_CONTEXT["total_amount"]))
+        return xl.preview_png(xl.fill(source, SAMPLE_RECEIPTS, ctx), width)
+    import pypdfium2 as pdfium
+    from services.pdf_service import PDFIUM_LOCK
+    data = render_pdf_sample(template)
+    with PDFIUM_LOCK:
+        pdf = pdfium.PdfDocument(data)
+        try:
+            page = pdf[0]
+            img = page.render(scale=width / page.get_width()).to_pil()
+        finally:
+            pdf.close()
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, format="PNG", optimize=True)
+    return buf.getvalue()
+
+
 def thumbnail_png(template: dict, width: int = 360) -> bytes:
     """PNG of the first page, cached until the template changes."""
     key = hashlib.sha1(json.dumps(template, sort_keys=True, default=str).encode()).hexdigest()[:16]
     cached = THUMBS_DIR / f"{template.get('id', 'x')}_{key}_{width}.png"
     if cached.is_file():
         return cached.read_bytes()
-    import pypdfium2 as pdfium
-    pdf = pdfium.PdfDocument(render_pdf_sample(template))
-    try:
-        page = pdf[0]
-        img = page.render(scale=width / page.get_width()).to_pil()
-    finally:
-        pdf.close()
-    buf = io.BytesIO()
-    img.convert("RGB").save(buf, format="PNG", optimize=True)
+    png = render_png(template, width)
     THUMBS_DIR.mkdir(parents=True, exist_ok=True)
     for old in THUMBS_DIR.glob(f"{template.get('id', 'x')}_*_{width}.png"):
         old.unlink(missing_ok=True)
-    cached.write_bytes(buf.getvalue())
-    return buf.getvalue()
+    cached.write_bytes(png)
+    return png
