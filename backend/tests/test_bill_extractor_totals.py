@@ -27,3 +27,28 @@ def grand_total(text: str):
 ])
 def test_grand_total(text, expected):
     assert grand_total(text) == expected
+
+
+def tax(text: str):
+    return engine.extract(text.split("  "), text, fields=ALL_FIELD_NAMES)["total_tax"]
+
+
+@pytest.mark.parametrize("text, expected", [
+    # No tax at all: the gap between total and subtotal is shipping minus discount
+    ("Subtotal: $511.62  Discount (10%): $51.16  Shipping: $112.20  Total: $572.66", 0.0),
+    # No tax line, no extras: the gap is tax (common on Indian bills)
+    ("Sub Total 1000  Total 1180", 180.0),
+    # Labelled tax always wins
+    ("Subtotal 100.00  Tax 18.00  Total 118.00", 18.0),
+])
+def test_total_tax(text, expected):
+    assert tax(text) == expected
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Subtotal: $511.62  Discount (10%): $51.16  Shipping: $112.20  Total: $572.66", 51.16),
+    ("Subtotal: $2,257.54  Discount (0.2%): $4.52  Total: $2,384.15", 4.52),
+    ("Sub Total 1000  Discount 50  Total 950", 50.0),
+])
+def test_discount_with_percentage_label(text, expected):
+    assert engine.extract(text.split("  "), text, fields=ALL_FIELD_NAMES)["discount"] == expected

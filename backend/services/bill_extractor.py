@@ -195,7 +195,8 @@ _RE_TAX = [
     re.compile(r"Service\s*Tax\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d+)", re.I),
 ]
 
-_RE_DISCOUNT = re.compile(r"Discount\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I)
+# "Discount: 50", "Discount (10%): $51.16", "Discount (0.2%) 4.52" — the percentage is not the amount
+_RE_DISCOUNT = re.compile(r"Discount\s*(?:\(\s*[\d.]+\s*%\s*\))?\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I)
 _RE_SHIPPING = re.compile(r"(?:Shipping|Delivery|Freight|Handling)\s*(?:Charge|Fee|Cost)?\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I)
 
 _RE_NUMBER_COMMA = re.compile(r"(\d{1,3}(?:,\d{3})*\.\d{2})")
@@ -528,9 +529,13 @@ def extract_total_tax(sorted_lines: List[str], flat: str, numbers: List[float]) 
     grand = extract_grand_total(sorted_lines, flat, numbers)
     sub = extract_sub_total(sorted_lines, flat, numbers)
     if grand and sub:
-        computed = grand - sub
-        if 0 < computed < grand * 0.50:
-            return round(computed, 2)
+        # Whatever total - subtotal leaves after shipping and discount is tax;
+        # without this, "shipping minus discount" was reported as tax.
+        shipping = extract_shipping_amount(sorted_lines, flat, numbers) or 0.0
+        discount = extract_discount(sorted_lines, flat, numbers) or 0.0
+        computed = round(grand - sub - shipping + discount, 2)
+        if 0.01 <= computed < grand * 0.50:
+            return computed
     return 0.00
 
 

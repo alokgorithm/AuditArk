@@ -312,14 +312,23 @@ function TemplateCard({
 
         {/* Stats and theme details */}
         <div className="grid grid-cols-2 gap-4 bg-slate-50/70 p-3 rounded-xl border border-slate-100 mb-4 mt-auto text-xs text-slate-600 font-medium">
-          <div className="flex items-center gap-2">
-            <Columns size={14} className="text-slate-400 shrink-0" />
-            <span>{colCount} {colCount === 1 ? 'Column' : 'Columns'}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <Signature size={14} className="text-slate-400 shrink-0" />
-            <span>{sigCount} {sigCount === 1 ? 'Signature' : 'Signatures'}</span>
-          </div>
+          {template.layout === 'voucher' ? (
+            <div className="flex items-center gap-2 col-span-2">
+              <Signature size={14} className="text-slate-400 shrink-0" />
+              <span>Purchase voucher · bill page + certificate page</span>
+            </div>
+          ) : (
+            <>
+              <div className="flex items-center gap-2">
+                <Columns size={14} className="text-slate-400 shrink-0" />
+                <span>{colCount} {colCount === 1 ? 'Column' : 'Columns'}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <Signature size={14} className="text-slate-400 shrink-0" />
+                <span>{sigCount} {sigCount === 1 ? 'Signature' : 'Signatures'}</span>
+              </div>
+            </>
+          )}
           <div className="flex items-center gap-2 col-span-2 border-t border-slate-100 pt-2 mt-1">
             <span className="text-slate-400 shrink-0">Theme styling:</span>
             <div className="flex items-center gap-1.5">

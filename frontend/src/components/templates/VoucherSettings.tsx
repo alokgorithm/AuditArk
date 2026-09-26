@@ -202,7 +202,7 @@ export default function VoucherSettings({ value, onChange }: Props) {
                 <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${Math.max(1, (block.labels || []).length)}, minmax(0, 1fr))` }}>
                   {(block.labels || []).map((label, k) => (
                     <div key={k} className="flex flex-col gap-1">
-                      <textarea rows={2} className={`${inputCls} text-xs font-semibold`} value={label}
+                      <textarea rows={Math.max(2, label.split('\n').length)} className={`${inputCls} text-xs font-semibold`} value={label}
                         onChange={e => setBlock(i, { labels: (block.labels || []).map((l, m) => (m === k ? e.target.value : l)) })} />
                       <button type="button" className="text-[10px] text-slate-400 hover:text-red-600 self-start"
                         onClick={() => setBlock(i, { labels: (block.labels || []).filter((_, m) => m !== k) })}>remove</button>
