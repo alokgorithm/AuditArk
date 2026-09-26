@@ -1,108 +1,132 @@
-import { useState, useMemo } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { 
-  FileStack, 
-  Plus, 
-  Star, 
-  Copy, 
-  Trash2, 
-  Edit, 
-  FileText, 
-  FileSpreadsheet, 
-  ShieldCheck, 
-  Columns,
-  Signature
+import {
+  Copy, Download, Edit, FileSpreadsheet, FileStack, FileText, Plus, Search, ShieldCheck,
+  Star, Trash2, Upload, X,
 } from 'lucide-react';
-import { 
-  useTemplates, 
-  useDeleteTemplate, 
-  useDuplicateTemplate, 
-  useSetDefaultTemplate 
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  useTemplates,
+  useDeleteTemplate,
+  useDuplicateTemplate,
+  useSetDefaultTemplate,
 } from '../hooks/useTemplates';
-import type { ExportTemplate, TableColumnDef, SignatureBlock } from '../types';
+import { TEMPLATE_CATEGORIES } from '../types';
+import type { ExportTemplate, TemplateCategory } from '../types';
 import { useModal } from '../components/modal/useModal';
 import { useToast } from '../hooks/useToast';
+import { API_BASE, apiClient, withToken } from '../api/client';
+import { saveBytes } from '../utils/saveFile';
+
+type CategoryFilter = 'all' | TemplateCategory;
+
+const categoryLabel = (key?: string) =>
+  TEMPLATE_CATEGORIES.find(c => c.key === key)?.label ?? 'Statements & Reports';
+
+const thumbnailUrl = (tpl: ExportTemplate, width: number) =>
+  withToken(`${API_BASE}/api/templates/${tpl.id}/thumbnail?width=${width}&v=${encodeURIComponent(tpl.updated_at)}`);
 
 export default function TemplateManager() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { data: templates = [], isLoading } = useTemplates();
   const deleteTemplate = useDeleteTemplate();
   const duplicateTemplate = useDuplicateTemplate();
   const setDefaultTemplate = useSetDefaultTemplate();
   const { openConfirm } = useModal();
   const { addToast } = useToast();
+  const importInput = useRef<HTMLInputElement>(null);
 
-  const [filterType, setFilterType] = useState<'all' | 'pdf' | 'excel'>('all');
+  const [category, setCategory] = useState<CategoryFilter>('all');
+  const [search, setSearch] = useState('');
+  const [previewing, setPreviewing] = useState<ExportTemplate | null>(null);
 
-  // Segregate user and system templates
-  const { systemTemplates, userTemplates } = useMemo(() => {
-    const filtered = templates.filter(t => {
-      if (filterType === 'all') return true;
-      if (filterType === 'pdf') return t.template_type === 'pdf' || t.template_type === 'both';
-      if (filterType === 'excel') return t.template_type === 'excel' || t.template_type === 'both';
-      return true;
-    });
+  const matchesSearch = (t: ExportTemplate) =>
+    !search.trim() || t.template_name.toLowerCase().includes(search.trim().toLowerCase());
 
-    return {
-      systemTemplates: filtered.filter(t => t.is_system === 1),
-      userTemplates: filtered.filter(t => t.is_system === 0)
-    };
-  }, [templates, filterType]);
+  const counts = useMemo(() => {
+    const c: Record<string, number> = { all: templates.length };
+    for (const t of templates) c[t.category ?? 'statements'] = (c[t.category ?? 'statements'] ?? 0) + 1;
+    return c;
+  }, [templates]);
 
-  const handleDelete = (template: ExportTemplate) => {
-    openConfirm({
-      title: 'Delete Template?',
-      message: `Are you sure you want to delete "${template.template_name}"? This action cannot be undone.`,
-      confirmText: 'Delete',
-      cancelText: 'Cancel',
-      onConfirm: () => {
-        deleteTemplate.mutate(template.id, {
-          onSuccess: () => addToast('Template deleted successfully', 'success'),
-          onError: () => addToast('Failed to delete template', 'error')
-        });
-      }
+  const visible = templates.filter(t =>
+    (category === 'all' || (t.category ?? 'statements') === category) && matchesSearch(t));
+  const userTemplates = visible.filter(t => t.is_system === 0);
+  const galleryTemplates = visible.filter(t => t.is_system === 1);
+
+  const handleUse = (template: ExportTemplate) => {
+    duplicateTemplate.mutate(template.id, {
+      onSuccess: (copy) => {
+        addToast(`"${copy.template_name}" added to My Templates — customise it here`, 'success');
+        navigate(`/templates/${copy.id}/edit`);
+      },
+      onError: () => addToast('Could not copy the template', 'error'),
     });
   };
 
   const handleDuplicate = (template: ExportTemplate) => {
     duplicateTemplate.mutate(template.id, {
-      onSuccess: (data) => {
-        addToast(`Cloned template: ${data.template_name}`, 'success');
+      onSuccess: (copy) => addToast(`Duplicated as "${copy.template_name}"`, 'success'),
+      onError: () => addToast('Failed to duplicate template', 'error'),
+    });
+  };
+
+  const handleDelete = (template: ExportTemplate) => {
+    openConfirm({
+      title: 'Delete template?',
+      message: `"${template.template_name}" will be deleted. Tip: use Export first to keep a copy as a file.`,
+      confirmText: 'Delete',
+      cancelText: 'Cancel',
+      onConfirm: () => {
+        deleteTemplate.mutate(template.id, {
+          onSuccess: () => addToast('Template deleted', 'success'),
+          onError: () => addToast('Failed to delete template', 'error'),
+        });
       },
-      onError: () => addToast('Failed to duplicate template', 'error')
     });
   };
 
   const handleSetDefault = (template: ExportTemplate) => {
     setDefaultTemplate.mutate(template.id, {
-      onSuccess: () => {
-        addToast(`"${template.template_name}" is now the default export template`, 'success');
-      },
-      onError: () => addToast('Failed to set default template', 'error')
+      onSuccess: () => addToast(`"${template.template_name}" is now the default export template`, 'success'),
+      onError: () => addToast('Failed to set default template', 'error'),
     });
   };
 
-  const getColumnCount = (jsonStr: string) => {
+  const handleExport = async (template: ExportTemplate) => {
     try {
-      const cols = JSON.parse(jsonStr) as TableColumnDef[];
-      return cols.length;
+      const { data } = await apiClient.get(`/api/templates/${template.id}/export`, { responseType: 'arraybuffer' });
+      const name = `${template.template_name.replace(/[^\w-]+/g, '_')}.auditark-template`;
+      const saved = await saveBytes(new Uint8Array(data as ArrayBuffer), name, 'auditark-template', 'AuditArk template');
+      if (saved) addToast(`Template saved to ${saved}`, 'success');
     } catch {
-      return 0;
+      addToast('Could not export the template', 'error');
     }
   };
 
-  const getSignatureCount = (jsonStr: string) => {
+  const handleImport = async (file: File | undefined) => {
+    if (!file) return;
+    const form = new FormData();
+    form.append('file', file);
     try {
-      const sigs = JSON.parse(jsonStr) as SignatureBlock[];
-      return sigs.length;
-    } catch {
-      return 0;
+      const { data } = await apiClient.post<ExportTemplate>('/api/templates/import', form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      await queryClient.invalidateQueries({ queryKey: ['templates'] });
+      setCategory('all');
+      addToast(`Imported "${data.template_name}"`, 'success');
+    } catch (err) {
+      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+      addToast(detail || 'Could not import this file', 'error');
+    } finally {
+      if (importInput.current) importInput.current.value = '';
     }
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-6 p-6 overflow-y-auto">
-      {/* Header Panel */}
+    <div className="flex h-full min-h-0 flex-col gap-5 p-6 overflow-y-auto">
+      {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-800 flex items-center gap-2">
@@ -110,38 +134,42 @@ export default function TemplateManager() {
             Template Library
           </h1>
           <p className="text-sm text-slate-500 mt-1">
-            Design and manage customizable report formats for PDF and Excel exports.
+            Pick a ready-made format from the gallery, then customise your copy — or import one someone shared.
           </p>
         </div>
-        <button
-          onClick={() => navigate('/templates/new')}
-          className="flex items-center gap-2 rounded-lg bg-[#1F4E79] px-4 py-2.5 text-sm font-semibold text-white shadow-md hover:bg-[#163a5c] active:scale-95 transition-all shrink-0"
-        >
-          <Plus size={18} />
-          Create Template
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <input ref={importInput} type="file" accept=".auditark-template,.json" className="hidden"
+            onChange={e => handleImport(e.target.files?.[0])} />
+          <button onClick={() => importInput.current?.click()}
+            className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+            <Upload size={16} /> Import template
+          </button>
+          <button onClick={() => navigate('/templates/new')}
+            className="flex items-center gap-2 rounded-lg bg-[#1F4E79] px-4 py-2.5 text-sm font-semibold text-white shadow-md hover:bg-[#163a5c]">
+            <Plus size={18} /> Create Template
+          </button>
+        </div>
       </div>
 
-      {/* Filter Tabs */}
-      <div className="flex items-center justify-between bg-slate-50 p-1.5 rounded-xl border border-slate-100 shrink-0">
-        <div className="flex gap-2">
-          {(['all', 'pdf', 'excel'] as const).map((type) => (
-            <button
-              key={type}
-              onClick={() => setFilterType(type)}
-              className={`px-4 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all ${
-                filterType === type
+      {/* Category filter + search */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-slate-50 p-1.5 rounded-xl border border-slate-100 shrink-0">
+        <div className="flex flex-wrap gap-1.5">
+          {([{ key: 'all', label: 'All' }, ...TEMPLATE_CATEGORIES] as { key: CategoryFilter; label: string }[]).map(c => (
+            <button key={c.key} onClick={() => setCategory(c.key)}
+              className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-all ${
+                category === c.key
                   ? 'bg-white text-[#1F4E79] shadow-sm font-bold border border-slate-200'
-                  : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100/50'
-              }`}
-            >
-              {type === 'all' ? 'All Formats' : type === 'pdf' ? 'PDF Reports' : 'Excel Spreadsheets'}
+                  : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100/60'}`}>
+              {c.label}
+              <span className="ml-1.5 text-[10px] text-slate-400">{counts[c.key] ?? 0}</span>
             </button>
           ))}
         </div>
-        <div className="text-xs text-slate-400 font-medium px-2">
-          Total Templates: {templates.length}
-        </div>
+        <label className="flex items-center gap-2 bg-white border border-slate-200 rounded-lg px-3 py-1.5 lg:w-64">
+          <Search size={14} className="text-slate-400" />
+          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search templates"
+            className="w-full text-sm outline-none bg-transparent" />
+        </label>
       </div>
 
       {isLoading ? (
@@ -151,72 +179,69 @@ export default function TemplateManager() {
         </div>
       ) : (
         <div className="flex flex-col gap-8 flex-1">
-          {/* User Custom Templates */}
-          <div>
-            <h2 className="text-lg font-bold text-slate-700 mb-4 flex items-center gap-2">
+          {/* My Templates */}
+          <section>
+            <h2 className="text-lg font-bold text-slate-700 mb-1 flex items-center gap-2">
               <FileStack className="w-5 h-5 text-[#1F4E79]" />
               My Templates
-              <span className="text-xs font-normal text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">
-                {userTemplates.length}
-              </span>
+              <span className="text-xs font-normal text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">{userTemplates.length}</span>
             </h2>
-
+            <p className="text-xs text-slate-400 mb-4">
+              Yours to edit. Saved in your data and included in backups — use Export to keep a file copy or share it.
+            </p>
             {userTemplates.length === 0 ? (
-              <div className="flex flex-col items-center justify-center p-12 text-center border border-dashed border-slate-200 rounded-2xl bg-white gap-3">
-                <FileStack className="w-12 h-12 text-slate-300" />
-                <h3 className="text-sm font-bold text-slate-700">No Custom Templates Yet</h3>
+              <div className="flex flex-col items-center justify-center p-10 text-center border border-dashed border-slate-200 rounded-2xl bg-white gap-2">
+                <FileStack className="w-10 h-10 text-slate-300" />
+                <h3 className="text-sm font-bold text-slate-700">No templates here yet</h3>
                 <p className="text-xs text-slate-400 max-w-sm">
-                  Create a custom template to define your own columns, logos, signatures, and backgrounds. Or duplicate a system template to get started quickly.
+                  Choose "Use this template" on any gallery format below to get your own editable copy.
                 </p>
-                <button
-                  onClick={() => navigate('/templates/new')}
-                  className="mt-2 text-xs font-bold text-[#1F4E79] hover:underline"
-                >
-                  Create your first template
-                </button>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {userTemplates.map((tpl) => (
-                  <TemplateCard
-                    key={tpl.id}
-                    template={tpl}
-                    onDelete={handleDelete}
-                    onDuplicate={handleDuplicate}
-                    onSetDefault={handleSetDefault}
-                    getColumnCount={getColumnCount}
-                    getSignatureCount={getSignatureCount}
-                    navigate={navigate}
-                  />
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+                {userTemplates.map(tpl => (
+                  <TemplateCard key={tpl.id} template={tpl} onPreview={setPreviewing}
+                    actions={
+                      <>
+                        <button onClick={() => navigate(`/templates/${tpl.id}/edit`)} className={btn('primary')}><Edit size={13} /> Edit</button>
+                        <button onClick={() => handleDuplicate(tpl)} className={btn()} title="Duplicate"><Copy size={13} /></button>
+                        <button onClick={() => handleExport(tpl)} className={btn()} title="Export as a file (backup or share)"><Download size={13} /> Export</button>
+                        <button onClick={() => handleDelete(tpl)} className={btn('danger')} title="Delete"><Trash2 size={13} /></button>
+                      </>
+                    }
+                    onSetDefault={handleSetDefault} />
                 ))}
               </div>
             )}
-          </div>
+          </section>
 
-          {/* System Default Templates */}
-          <div>
-            <h2 className="text-lg font-bold text-slate-700 mb-4 flex items-center gap-2">
+          {/* Gallery */}
+          <section>
+            <h2 className="text-lg font-bold text-slate-700 mb-1 flex items-center gap-2">
               <ShieldCheck className="w-5 h-5 text-emerald-600" />
-              Built-In Templates
-              <span className="text-xs font-normal text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">
-                {systemTemplates.length}
-              </span>
+              Template Gallery
+              <span className="text-xs font-normal text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">{galleryTemplates.length}</span>
             </h2>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {systemTemplates.map((tpl) => (
-                <TemplateCard
-                  key={tpl.id}
-                  template={tpl}
-                  onDelete={handleDelete}
-                  onDuplicate={handleDuplicate}
-                  onSetDefault={handleSetDefault}
-                  getColumnCount={getColumnCount}
-                  getSignatureCount={getSignatureCount}
-                  navigate={navigate}
-                />
+            <p className="text-xs text-slate-400 mb-4">Ready-made formats. "Use this template" makes an editable copy in My Templates.</p>
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+              {galleryTemplates.map(tpl => (
+                <TemplateCard key={tpl.id} template={tpl} onPreview={setPreviewing}
+                  actions={<button onClick={() => handleUse(tpl)} className={`${btn('primary')} flex-1`}><Copy size={13} /> Use this template</button>}
+                  onSetDefault={handleSetDefault} />
               ))}
             </div>
+          </section>
+        </div>
+      )}
+
+      {previewing && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-6" onClick={() => setPreviewing(null)}>
+          <div className="relative bg-white rounded-xl shadow-2xl max-h-full overflow-auto" onClick={e => e.stopPropagation()}>
+            <button onClick={() => setPreviewing(null)} className="absolute top-2 right-2 p-1.5 rounded-full bg-white/90 shadow text-slate-600 hover:text-slate-900" aria-label="Close preview">
+              <X size={16} />
+            </button>
+            <img src={thumbnailUrl(previewing, 760)} alt={`${previewing.template_name} preview`} className="block max-w-[760px] w-full" />
+            <div className="px-4 py-2 text-xs text-slate-500 border-t">Preview with sample bills — {previewing.template_name}</div>
           </div>
         </div>
       )}
@@ -224,161 +249,67 @@ export default function TemplateManager() {
   );
 }
 
+const btn = (kind: 'primary' | 'danger' | 'plain' = 'plain') =>
+  `flex items-center justify-center gap-1 px-3 py-2 rounded-lg text-xs font-bold transition-all border ${
+    kind === 'primary' ? 'text-[#1F4E79] hover:bg-[#F2F7FB] border-[#1f4e79]/15'
+      : kind === 'danger' ? 'text-red-600 hover:bg-red-50 border-transparent'
+        : 'text-slate-600 hover:bg-slate-100 border-slate-200'}`;
+
 interface TemplateCardProps {
   template: ExportTemplate;
-  onDelete: (tpl: ExportTemplate) => void;
-  onDuplicate: (tpl: ExportTemplate) => void;
+  actions: React.ReactNode;
+  onPreview: (tpl: ExportTemplate) => void;
   onSetDefault: (tpl: ExportTemplate) => void;
-  getColumnCount: (json: string) => number;
-  getSignatureCount: (json: string) => number;
-  navigate: (path: string) => void;
 }
 
-function TemplateCard({
-  template,
-  onDelete,
-  onDuplicate,
-  onSetDefault,
-  getColumnCount,
-  getSignatureCount,
-  navigate
-}: TemplateCardProps) {
-  const colCount = getColumnCount(template.table_columns_json);
-  const sigCount = getSignatureCount(template.signatures_json);
+function TemplateCard({ template, actions, onPreview, onSetDefault }: TemplateCardProps) {
+  const [thumbFailed, setThumbFailed] = useState(false);
+  const isVoucher = template.layout === 'voucher';
 
   return (
-    <div 
-      className={`group bg-white rounded-2xl border shadow-sm hover:shadow-md transition-all duration-300 flex flex-col relative overflow-hidden ${
-        template.is_default 
-          ? 'border-[#1F4E79]/40 ring-1 ring-[#1F4E79]/20' 
-          : 'border-slate-200 hover:border-slate-300'
-      }`}
-    >
-      {/* Default Badge Accent line */}
-      {template.is_default === 1 && (
-        <div className="absolute top-0 left-0 right-0 h-1 bg-[#1F4E79]"></div>
-      )}
+    <div className={`group bg-white rounded-2xl border shadow-sm hover:shadow-md transition-all flex flex-col overflow-hidden ${
+      template.is_default ? 'border-[#1F4E79]/40 ring-1 ring-[#1F4E79]/20' : 'border-slate-200 hover:border-slate-300'}`}>
+      {/* Thumbnail */}
+      <button type="button" onClick={() => onPreview(template)} title="Click to preview"
+        className="relative h-44 bg-slate-100 overflow-hidden border-b border-slate-100">
+        {thumbFailed ? (
+          <div className="h-full flex items-center justify-center text-xs text-slate-400">Preview unavailable</div>
+        ) : (
+          <img src={thumbnailUrl(template, 360)} alt="" loading="lazy" onError={() => setThumbFailed(true)}
+            className="w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.02]" />
+        )}
+        <span className="absolute left-2 top-2 text-[10px] font-bold uppercase tracking-wider bg-white/90 text-[#1F4E79] px-2 py-0.5 rounded-full shadow-sm">
+          {categoryLabel(template.category)}
+        </span>
+      </button>
 
-      {/* Card Body */}
-      <div className="p-5 flex-1 flex flex-col">
-        {/* Title & Star Default */}
-        <div className="flex items-start justify-between gap-2 mb-2">
-          <h3 className="font-bold text-slate-800 text-base leading-snug truncate group-hover:text-[#1F4E79] transition-colors" title={template.template_name}>
-            {template.template_name}
-          </h3>
-          <button
-            onClick={() => onSetDefault(template)}
-            className={`p-1 rounded-lg transition-all ${
-              template.is_default === 1
-                ? 'text-amber-500 hover:scale-110'
-                : 'text-slate-300 hover:text-amber-500 hover:bg-amber-50'
-            }`}
-            title={template.is_default === 1 ? "Default Template" : "Set as Default Template"}
-          >
-            <Star size={18} fill={template.is_default === 1 ? 'currentColor' : 'none'} />
+      <div className="p-4 flex-1 flex flex-col gap-3">
+        <div className="flex items-start justify-between gap-2">
+          <h3 className="font-bold text-slate-800 text-sm leading-snug" title={template.template_name}>{template.template_name}</h3>
+          <button onClick={() => onSetDefault(template)}
+            className={`p-1 rounded-lg ${template.is_default === 1 ? 'text-amber-500' : 'text-slate-300 hover:text-amber-500 hover:bg-amber-50'}`}
+            title={template.is_default === 1 ? 'Default template' : 'Set as default template'}>
+            <Star size={16} fill={template.is_default === 1 ? 'currentColor' : 'none'} />
           </button>
         </div>
 
-        {/* Badges row */}
-        <div className="flex flex-wrap gap-1.5 mb-4">
-          {/* Format Badges */}
+        <div className="flex flex-wrap gap-1.5">
+          <span className="text-[10px] font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full">
+            {isVoucher ? 'Voucher + certificate' : 'Table report'}
+          </span>
           {(template.template_type === 'pdf' || template.template_type === 'both') && (
-            <span className="flex items-center gap-1 text-[10px] font-bold text-[#b91c1c] bg-red-50 border border-red-100 px-2 py-0.5 rounded-full uppercase tracking-wider">
-              <FileText size={10} />
-              PDF
+            <span className="flex items-center gap-1 text-[10px] font-bold text-slate-600 bg-white border border-slate-200 px-2 py-0.5 rounded-full">
+              <FileText size={10} /> PDF
             </span>
           )}
           {(template.template_type === 'excel' || template.template_type === 'both') && (
-            <span className="flex items-center gap-1 text-[10px] font-bold text-[#15803d] bg-emerald-50 border border-emerald-100 px-2 py-0.5 rounded-full uppercase tracking-wider">
-              <FileSpreadsheet size={10} />
-              EXCEL
-            </span>
-          )}
-
-          {/* System Badge */}
-          {template.is_system === 1 ? (
-            <span className="flex items-center gap-1 text-[10px] font-semibold text-slate-500 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full uppercase tracking-wider">
-              <ShieldCheck size={10} />
-              Built-In
-            </span>
-          ) : (
-            <span className="flex items-center gap-1 text-[10px] font-semibold text-[#1F4E79] bg-[#F2F7FB] border border-[#1f4e79]/10 px-2 py-0.5 rounded-full uppercase tracking-wider">
-              Custom
+            <span className="flex items-center gap-1 text-[10px] font-bold text-slate-600 bg-white border border-slate-200 px-2 py-0.5 rounded-full">
+              <FileSpreadsheet size={10} /> Excel
             </span>
           )}
         </div>
 
-        {/* Stats and theme details */}
-        <div className="grid grid-cols-2 gap-4 bg-slate-50/70 p-3 rounded-xl border border-slate-100 mb-4 mt-auto text-xs text-slate-600 font-medium">
-          {template.layout === 'voucher' ? (
-            <div className="flex items-center gap-2 col-span-2">
-              <Signature size={14} className="text-slate-400 shrink-0" />
-              <span>Purchase voucher · bill page + certificate page</span>
-            </div>
-          ) : (
-            <>
-              <div className="flex items-center gap-2">
-                <Columns size={14} className="text-slate-400 shrink-0" />
-                <span>{colCount} {colCount === 1 ? 'Column' : 'Columns'}</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Signature size={14} className="text-slate-400 shrink-0" />
-                <span>{sigCount} {sigCount === 1 ? 'Signature' : 'Signatures'}</span>
-              </div>
-            </>
-          )}
-          <div className="flex items-center gap-2 col-span-2 border-t border-slate-100 pt-2 mt-1">
-            <span className="text-slate-400 shrink-0">Theme styling:</span>
-            <div className="flex items-center gap-1.5">
-              <span 
-                className="w-3.5 h-3.5 rounded-full border border-slate-300 inline-block shadow-sm"
-                style={{ backgroundColor: template.primary_color }}
-              ></span>
-              <span className="text-[10px] text-slate-500 font-semibold">{template.font_family} ({template.font_size}pt)</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Action Panel */}
-        <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-3 mt-1">
-          {template.is_system === 1 ? (
-            <>
-              <button
-                onClick={() => onDuplicate(template)}
-                className="flex items-center justify-center gap-1.5 flex-1 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold transition-all active:scale-95 border border-slate-200"
-              >
-                <Copy size={13} />
-                Clone to Customize
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                onClick={() => navigate(`/templates/${template.id}/edit`)}
-                className="flex items-center justify-center gap-1 px-3 py-2 text-[#1F4E79] hover:bg-[#F2F7FB] rounded-lg text-xs font-bold transition-all border border-[#1f4e79]/10"
-              >
-                <Edit size={13} />
-                Edit
-              </button>
-              
-              <button
-                onClick={() => onDuplicate(template)}
-                className="flex items-center justify-center gap-1 px-3 py-2 text-slate-600 hover:bg-slate-100 rounded-lg text-xs font-bold transition-all border border-slate-200"
-              >
-                <Copy size={13} />
-                Duplicate
-              </button>
-              
-              <button
-                onClick={() => onDelete(template)}
-                className="flex items-center justify-center gap-1 px-3 py-2 text-red-600 hover:bg-red-50 hover:border-red-200 rounded-lg text-xs font-bold transition-all border border-transparent"
-              >
-                <Trash2 size={13} />
-                Delete
-              </button>
-            </>
-          )}
-        </div>
+        <div className="flex items-center gap-2 border-t border-slate-100 pt-3 mt-auto">{actions}</div>
       </div>
     </div>
   );

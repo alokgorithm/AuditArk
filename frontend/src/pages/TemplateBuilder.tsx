@@ -1,10 +1,10 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { 
-  ArrowLeft, 
-  Save, 
-  FileText, 
-  FileSpreadsheet, 
+import {
+  ArrowLeft,
+  Save,
+  FileText,
+  FileSpreadsheet,
   Image as ImageIcon,
   ChevronDown,
   ChevronUp,
@@ -16,13 +16,14 @@ import {
   AlignJustify,
   AlertTriangle
 } from 'lucide-react';
-import { 
-  useTemplate, 
-  useCreateTemplate, 
-  useUpdateTemplate, 
-  useUploadLogo 
+import {
+  useTemplate,
+  useCreateTemplate,
+  useUpdateTemplate,
+  useUploadLogo
 } from '../hooks/useTemplates';
-import type { ExportTemplate, TableColumnDef, SignatureBlock } from '../types';
+import { TEMPLATE_CATEGORIES } from '../types';
+import type { ExportTemplate, TableColumnDef, SignatureBlock, TemplateCategory } from '../types';
 import VariableAutocomplete from '../components/templates/VariableAutocomplete';
 import ColumnPicker from '../components/templates/ColumnPicker';
 import { API_BASE, withToken } from '../api/client';
@@ -51,21 +52,21 @@ const DEFAULT_NEW_TEMPLATE: Omit<ExportTemplate, 'id' | 'created_at' | 'updated_
   header_alignment: 'center',
   header_height: 70,
   header_show_line: 1,
-  
+
   watermark_type: 'none',
   watermark_text: 'CONFIDENTIAL',
   watermark_image_path: '',
   watermark_opacity: 0.15,
   watermark_rotation: 45,
-  
+
   certification_text: 'Certified that all receipts compiled in this report represent valid payments and services delivered to the hostel mess during the period. The expenditures have been checked against the daily store ledger entries.',
   certification_position: 'before_table',
-  
+
   footer_text: 'AuditArk Ledger Automation Platform • Generated on {{current_date}}',
   footer_page_numbers: 1,
   footer_alignment: 'center',
   footer_height: 40,
-  
+
   table_columns_json: JSON.stringify([
     { field: 'date', label: 'Date', width_pct: 12, align: 'center', format: 'date' },
     { field: 'vendor_name', label: 'Vendor', width_pct: 25, align: 'left', format: 'text' },
@@ -78,17 +79,18 @@ const DEFAULT_NEW_TEMPLATE: Omit<ExportTemplate, 'id' | 'created_at' | 'updated_
     { role: 'Accountant', label: 'Prepared By', position: 'left', required: true },
     { role: 'Mess Warden', label: 'Approved By', position: 'right', required: true }
   ]),
-  
+
   primary_color: '#1F4E79',
   font_family: 'Helvetica',
   font_size: 11,
-  
+
   logo_layout: 'stacked',
   logo_width: 80,
   is_double_page: 0,
   layout: 'table',
   voucher_json: null,
-  
+  category: 'statements',
+
   is_default: 0
 };
 
@@ -96,7 +98,7 @@ export default function TemplateBuilder() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { addToast } = useToast();
-  
+
   const templateId = id ? parseInt(id) : undefined;
   const isEditMode = !!templateId;
 
@@ -158,7 +160,8 @@ export default function TemplateBuilder() {
         logo_width: template.logo_width || 80,
         is_double_page: template.is_double_page || 0,
         layout: template.layout || 'table',
-        voucher_json: template.voucher_json || null
+        voucher_json: template.voucher_json || null,
+        category: template.category || 'statements'
       });
     }
   }, [isEditMode, template]);
@@ -381,6 +384,19 @@ export default function TemplateBuilder() {
                     </div>
                   </div>
 
+                  {/* Gallery category */}
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-xs font-bold text-slate-700 uppercase tracking-wider">Category</label>
+                    <select
+                      value={formState.category || 'statements'}
+                      onChange={(e) => handleFieldChange('category', e.target.value as TemplateCategory)}
+                      className="w-full text-sm p-2.5 rounded-xl border border-slate-200 bg-white"
+                    >
+                      {TEMPLATE_CATEGORIES.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}
+                    </select>
+                    <span className="text-[10px] text-slate-400">Where this template appears in the Template Library filters.</span>
+                  </div>
+
                   {/* Template Type */}
                   <div className="flex flex-col gap-1.5">
                     <label className="text-xs font-bold text-slate-700 uppercase tracking-wider">Supported Formats</label>
@@ -480,10 +496,10 @@ export default function TemplateBuilder() {
                       </label>
                       {formState.logo_path ? (
                         <div className="flex items-center gap-2 overflow-hidden flex-1">
-                          <img 
-                            src={resolveImagePath(formState.logo_path)} 
-                            alt="Logo preview" 
-                            className="h-8 max-w-[80px] object-contain rounded border border-slate-100 p-0.5 bg-slate-50" 
+                          <img
+                            src={resolveImagePath(formState.logo_path)}
+                            alt="Logo preview"
+                            className="h-8 max-w-[80px] object-contain rounded border border-slate-100 p-0.5 bg-slate-50"
                           />
                           <button
                             type="button"
@@ -655,7 +671,6 @@ export default function TemplateBuilder() {
               </div>
             )}
 
-            {formState.layout !== 'voucher' && (<>
             {/* Accordion 3: Background Watermark Section */}
             <div className="flex flex-col">
               <button
@@ -779,6 +794,7 @@ export default function TemplateBuilder() {
               )}
             </div>
 
+            {formState.layout !== 'voucher' && (<>
             {/* Accordion 4: Certification Block */}
             <div className="flex flex-col">
               <button

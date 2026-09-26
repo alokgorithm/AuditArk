@@ -244,12 +244,24 @@ export interface ExportTemplate {
   is_double_page?: number; // 0 or 1
   layout?: 'table' | 'voucher';
   voucher_json?: string | null; // serialized VoucherConfig (voucher layout only)
+  category?: TemplateCategory;
   
   is_default: number; // 0 or 1
   is_system: number; // 0 or 1
   created_at: string;
   updated_at: string;
 }
+
+export type TemplateCategory = 'vouchers' | 'registers' | 'gst' | 'statements' | 'claims' | 'hostel';
+
+export const TEMPLATE_CATEGORIES: { key: TemplateCategory; label: string }[] = [
+  { key: 'vouchers', label: 'Vouchers' },
+  { key: 'registers', label: 'Registers & Books' },
+  { key: 'gst', label: 'GST' },
+  { key: 'statements', label: 'Statements & Reports' },
+  { key: 'claims', label: 'Claims' },
+  { key: 'hostel', label: 'Hostel & Mess' },
+];
 
 export interface VoucherCertificateBlock {
   type: 'text' | 'signatures';
