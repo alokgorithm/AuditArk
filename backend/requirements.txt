@@ -10,4 +10,6 @@ rapidocr
 onnxruntime>=1.20.0,<1.21.0
 opencv-python
 Pillow
+# PDF invoices (Apache-2.0/BSD-3; do not swap for PyMuPDF, which is AGPL)
+pypdfium2>=4.30,<5
 numpy

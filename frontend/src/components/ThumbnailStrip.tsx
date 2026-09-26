@@ -50,11 +50,17 @@ const ThumbnailStrip = ({
               }
             `}
           >
-            <img
-              src={file.preview}
-              alt={file.file.name}
-              className="w-full h-full object-cover"
-            />
+            {file.preview ? (
+              <img
+                src={file.preview}
+                alt={file.file.name}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center bg-slate-100 text-xs font-semibold text-slate-500">
+                PDF
+              </div>
+            )}
 
             {onDeleteImage && (
               <div className="absolute top-1 right-1 opacity-0 hover:opacity-100 group-hover:opacity-100 transition-opacity">

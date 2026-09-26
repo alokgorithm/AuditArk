@@ -5,9 +5,11 @@ The RapidOCR model is loaded once and reused for all subsequent calls.
 """
 
 import re
+import tempfile
 from pathlib import Path
 
 from services.bill_extractor import BillEngine, ALL_FIELD_NAMES, DEFAULT_FIELDS
+from services import pdf_service
 
 # Lazy-loaded engine singleton
 _bill_engine: BillEngine | None = None
@@ -107,6 +109,11 @@ def process_receipt_image(image_path: str, fields: list[str] | None = None) -> d
             "po_number": None, "place_of_supply": None,
         }
 
+    return _finalize(result)
+
+
+def _finalize(result: dict) -> dict:
+    """Shared post-processing for image and PDF results."""
     # Format amounts as strings for backward compatibility
     for key in ("grand_total", "sub_total", "total_tax", "discount",
                 "shipping_amount", "amount_paid", "amount_remaining"):
@@ -126,3 +133,34 @@ def process_receipt_image(image_path: str, fields: list[str] | None = None) -> d
             del result[k]
 
     return result
+
+
+def process_receipt_pdf(data: bytes) -> tuple[dict, bytes, str]:
+    """Extract fields from a PDF invoice and render it for preview/storage.
+
+    Returns (fields, preview_png, source) where source is "pdf_text" when the
+    PDF's own text layer was used (exact, no OCR) or "pdf_ocr" for scanned PDFs.
+    Raises pdf_service.PdfError for unreadable files.
+    """
+    pdf = pdf_service.open_pdf(data)
+    try:
+        preview_png = pdf_service.render_png(pdf)
+        lines = pdf_service.extract_lines(pdf)
+    finally:
+        pdf.close()
+
+    if pdf_service.has_text_layer(lines):
+        full_text = " ".join(lines)
+        result = BillEngine.extract(lines, full_text, fields=ALL_FIELD_NAMES)
+        result.update({"_sorted_lines": lines, "_full_text": full_text,
+                       "_line_count": len(lines), "confidence": 1.0})
+        return _finalize(result), preview_png, "pdf_text"
+
+    # Scanned PDF: OCR the rendered pages like any photo.
+    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
+        tmp.write(preview_png)
+        tmp_path = tmp.name
+    try:
+        return process_receipt_image(tmp_path), preview_png, "pdf_ocr"
+    finally:
+        Path(tmp_path).unlink(missing_ok=True)

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from config import IMAGES_DIR, IMAGE_EXTENSIONS
 from services.receipt_service import insert_receipt, bulk_import_csv, compute_image_hash, check_duplicate
-from services.ocr_service import process_receipt_image
+from services.ocr_service import process_receipt_image, process_receipt_pdf
 
 
 def _ensure_batch_dir(batch_id: int) -> Path:
@@ -49,13 +49,15 @@ save_image = _save_image
 
 def _process_image_with_ocr(
     conn: sqlite3.Connection, batch_id: int, abs_path: Path, original_name: str,
-    image_hash: str,
+    image_hash: str, fields: dict | None = None,
 ) -> dict:
-    """Run OCR on a saved image and create a receipt with extracted data."""
+    """Run OCR on a saved image (unless `fields` were already extracted, e.g. from
+    a PDF's text layer) and create a receipt with the extracted data."""
     rel_path = f"images/{batch_id}/{abs_path.name}"
 
     try:
-        fields = process_receipt_image(str(abs_path))
+        if fields is None:
+            fields = process_receipt_image(str(abs_path))
     except Exception as e:
         insert_receipt(conn, {
             "batch_id": batch_id,
@@ -117,6 +119,26 @@ def process_uploaded_files(
             elif ext == ".zip":
                 zip_count = _process_zip(conn, batch_id, content, result)
                 result["zip_images"] += zip_count
+
+            elif ext == ".pdf":
+                # Store the rendered pages as the receipt image; fields come from
+                # the PDF's text layer (or OCR of the render for scanned PDFs).
+                fields, png, _source = process_receipt_pdf(content)
+                img_hash = compute_image_hash(png)
+                existing = check_duplicate(conn, img_hash)
+                if existing:
+                    result["duplicates"].append({
+                        "file": filename,
+                        "existing_receipt_id": existing["id"],
+                        "existing_batch_id": existing["batch_id"],
+                    })
+                    continue
+
+                abs_path = _save_image(batch_id, f"{Path(safe_filename(filename)).stem}.png", png)
+                ocr_result = _process_image_with_ocr(conn, batch_id, abs_path, filename, img_hash,
+                                                     fields=fields)
+                result["images"] += 1
+                result["ocr_details"].append(ocr_result)
 
             elif ext in IMAGE_EXTENSIONS:
                 img_hash = compute_image_hash(content)

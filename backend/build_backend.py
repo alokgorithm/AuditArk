@@ -75,6 +75,9 @@ def build():
         "--runtime-hook=pyinstaller_hooks/rthook_onnxruntime.py",
         # ── Collect OCR model data files ──
         "--collect-all=rapidocr",
+        # ── PDF support: pypdfium2 + its bundled pdfium.dll ──
+        "--collect-all=pypdfium2",
+        "--collect-all=pypdfium2_raw",
         # ── Include our source modules ──
         "--add-data=config.py:.",
         "--add-data=database:database",

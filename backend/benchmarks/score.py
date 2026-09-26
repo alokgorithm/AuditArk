@@ -29,6 +29,7 @@ PIPELINE_LABELS = {
     "doctr_auditark": "C. Hybrid (Doctr + AuditArk rules)",
     "rapid_auditark_fixed": "A2. AuditArk + total fix (RapidOCR + fixed rules)",
     "doctr_auditark_fixed": "C2. Hybrid + total fix (Doctr + fixed rules)",
+    "rapid_auditark_vendorfix": "A3. AuditArk + total & vendor fixes (RapidOCR)",
 }
 CATEGORY_LABELS = {
     "phone": "Phone photos of printed Indian bills",
@@ -118,10 +119,11 @@ def main():
 
     truth = json.loads(args.truth.read_text(encoding="utf-8"))["receipts"]
     runs = {}
-    for name in PIPELINE_LABELS:
-        path = args.results / f"{name}.json"
-        if path.exists():
-            runs[name] = json.loads(path.read_text(encoding="utf-8"))
+    known = [n for n in PIPELINE_LABELS if (args.results / f"{n}.json").exists()]
+    extra = sorted(p.stem for p in args.results.glob("*.json") if p.stem not in PIPELINE_LABELS)
+    for name in known + extra:
+        PIPELINE_LABELS.setdefault(name, name)
+        runs[name] = json.loads((args.results / f"{name}.json").read_text(encoding="utf-8"))
 
     scored = {name: {f: score_one(truth[f], run["results"].get(f, {})) for f in truth}
               for name, run in runs.items()}

@@ -10,7 +10,21 @@ export type ReceiptFile = {
   hash: string;
 };
 
-const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/jpg', 'image/webp', 'image/bmp'];
+const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/jpg', 'image/webp', 'image/bmp', 'application/pdf'];
+
+export const isPdfFile = (file: File) =>
+  file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+
+/**
+ * Replace a PDF with the PNG the backend rendered from it, so staging, storage and
+ * review keep working with images. Returns the new File and its preview URL.
+ */
+export const pdfToRenderedImage = (pdf: File, pngBase64: string) => {
+  const bytes = Uint8Array.from(atob(pngBase64), c => c.charCodeAt(0));
+  const name = pdf.name.replace(/\.pdf$/i, '') + '.png';
+  const file = new File([bytes], name, { type: 'image/png' });
+  return { file, preview: URL.createObjectURL(file) };
+};
 
 export const useFileUpload = () => {
   const [files, setFiles] = useState<ReceiptFile[]>([]);
@@ -40,7 +54,7 @@ export const useFileUpload = () => {
 
       for (const file of newFilesArray) {
         const hash = file.name + "_" + file.size;
-        const isValid = ALLOWED_TYPES.includes(file.type);
+        const isValid = ALLOWED_TYPES.includes(file.type) || isPdfFile(file);
         const isDuplicate = existingHashes.has(hash);
 
         if (!isValid) {
@@ -60,7 +74,8 @@ export const useFileUpload = () => {
         newReceipts.push({
           id: crypto.randomUUID(),
           file,
-          preview: URL.createObjectURL(file),
+          // PDFs get their preview once the backend has rendered them (see pdfToRenderedImage).
+          preview: isPdfFile(file) ? '' : URL.createObjectURL(file),
           status: "pending",
           isDuplicate: false, 
           isValid: true, 
@@ -79,7 +94,7 @@ export const useFileUpload = () => {
 
       if (addedCount > 0) messages.push(`${addedCount} files added to batch`);
       if (duplicateCount > 0) messages.push(`${duplicateCount} duplicate files skipped`);
-      if (newValidCount === 0 && newFilesArray.length > 0) messages.push(`No valid images selected`);
+      if (newValidCount === 0 && newFilesArray.length > 0) messages.push(`No valid images or PDFs selected`);
       
       setFeedback(messages);
       

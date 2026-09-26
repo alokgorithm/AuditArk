@@ -7,10 +7,11 @@ whose correct answers were checked by hand.
 |---|---|
 | `ground_truth_images.json` | Answers for `D:/DATAset/images` (46 receipts: 22 phone photos of Indian GST bills, 15 invoice templates, 7 other printed, 2 handwritten) |
 | `ground_truth_handwritten.json` | Answers for `D:/DATAset/handwritten` (26 receipts with handwritten values) |
+| `pdf_benchmark.py` | Builds an answer key automatically for the 1,007 SuperStore PDF invoices and scores AuditArk on them |
 | `run_ocr.py` | Runs one pipeline over a folder and saves what it extracted to `results*/` |
 | `run_all.sh` | Runs every pipeline **one at a time** (parallel runs distort timings) |
 | `score.py` | Compares results with the answers and prints/writes a report |
-| `report_images.md`, `report_handwritten.md` | Latest full reports, with per-receipt results |
+| `report_images.md`, `report_handwritten.md`, `report_pdfs.md` | Latest full reports |
 
 ## Run it
 
@@ -19,6 +20,13 @@ bash backend/benchmarks/run_all.sh            # SKIP_DOCTR=1 to run RapidOCR onl
 cd backend/benchmarks
 ../../.venv/Scripts/python.exe score.py --results results    --truth ground_truth_images.json      --report report_images.md
 ../../.venv/Scripts/python.exe score.py --results results_hw --truth ground_truth_handwritten.json --report report_handwritten.md
+```
+
+PDF invoices (text layer on all, plus render + OCR on a fixed random sample):
+
+```bash
+cd backend/benchmarks
+../../.venv/Scripts/python.exe pdf_benchmark.py --pdfs "D:/DATAset/1000+ PDF_Invoice_Folder/1000+ PDF_Invoice_Folder" --ocr-sample 150
 ```
 
 The Doctr pipeline needs the `D:/DATAset` venv (python-doctr + torch) and `D:/DATAset/rapidH.py`.
@@ -34,6 +42,7 @@ The Doctr pipeline needs the `D:/DATAset` venv (python-doctr + torch) and `D:/DA
 | C. Doctr + AuditArk rules | 71% | 88% | 87% | 3.3 |
 | **A2. AuditArk after total fix (RapidOCR)** | **80%** | 86% | 90% | 3.3 |
 | C2. Doctr + fixed AuditArk rules | 78% | 88% | 87% | 3.2 |
+| **A3. + vendor fixes (current code)** | **80%** | 86% | 90% | 3.1 |
 
 Phone photos of Parkash Brothers GST bills: every pipeline gets 20/22 totals (91%).
 
@@ -44,6 +53,16 @@ Phone photos of Parkash Brothers GST bills: every pipeline gets 20/22 totals (91
 | A2. AuditArk (RapidOCR) | 16% | 5% | 42% | 2.0 |
 | B. rapidH.py (Doctr) | 20% | 5% | 63% | 2.1 |
 | C2. Doctr + AuditArk rules | 20% | 5% | 37% | 2.1 |
+| **A3. + vendor fixes (current code)** | 16% | 5% | **58%** | 2.0 |
+
+**PDF invoices** (`1000+ PDF_Invoice_Folder`: 1,007 PDFs; 992 with an automatic answer key, 15 blank
+templates left out). The key is built from each PDF's raw text with template-specific rules, and a total
+is only accepted when "Balance Due" and the totals block agree — independent of AuditArk's own parsing.
+
+| Pipeline | Grand total | Date | Invoice no. | Vendor | Sec / PDF |
+|---|---|---|---|---|---|
+| Text layer (what AuditArk does for digital PDFs) | 100% | 100% | 99.9% | 92.0% (was 0% before the vendor fixes) | 0.005 |
+| Rendered + RapidOCR (150 random; stands in for scanned PDFs) | 100% | 100% | 100% | 88.7% (was 48.7%) | 1.4 |
 
 ## What this shows
 
@@ -56,7 +75,11 @@ Phone photos of Parkash Brothers GST bills: every pipeline gets 20/22 totals (91
 3. **Speed is the same** (~2–3.5 s per receipt on CPU for both).
 4. **Doctr costs ~540 MB extra** (PyTorch) vs ~70 MB for RapidOCR + ONNX Runtime, which roughly
    doubles the installer.
-5. `rapidH.py` hard-codes `PARKASH BROTHERS` as a known vendor and was tuned on these same images,
+5. **Digital PDFs are solved**: reading the text layer is exact and ~300× faster than OCR. Remaining
+   vendor misses are address / product-category lines winning over the one-word "SuperStore" heading.
+6. AuditArk's `extract_vendor` also hard-codes five vendors that appear in the `images` set (Parkash
+   Brothers, Surabhi, ICSI, Cosco, Taco Bell), so its 90% vendor score there is optimistic too.
+7. `rapidH.py` hard-codes `PARKASH BROTHERS` as a known vendor and was tuned on these same images,
    so its vendor score on this set is optimistic.
 
 Caveats: small sets (46 + 26), labelled by one person; handwritten receipts are mostly non-Indian.

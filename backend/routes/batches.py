@@ -55,6 +55,7 @@ async def upload_files(batch_id: int, files: list[UploadFile] = File(...)):
 
     Accepts any mix of:
     - Images (.jpg, .png, .bmp, .tiff, .webp) — OCR runs automatically, receipt created
+    - PDF invoices (.pdf) — text layer read directly (OCR for scanned PDFs); pages stored as PNG
     - ZIP files (.zip) — images extracted, OCR runs on each
     - CSV files (.csv) — OCR output imported directly (no OCR needed)
     """

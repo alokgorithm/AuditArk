@@ -225,6 +225,15 @@ _RE_WAYBILL = re.compile(r"Waybill\s*(?:No|Number|#)\.?\s*:?\s*([A-Z0-9]+)", re.
 # FIELD EXTRACTORS
 # ============================================================
 
+_RE_CUSTOMER_HEADER = re.compile(r"\b(?:bill(?:ed)?|ship(?:ped)?|sold|deliver(?:ed)?|invoice)\s*to\b|\bcustomer\s*(?:name|details)?\s*:", re.I)
+_RE_FIELD_LABEL = re.compile(r"^[A-Za-z][A-Za-z0-9 .()%/#-]{1,30}:")  # value may be on its own line
+# "Name of Medical Institution: ChildCare Hospital", "Vendor: X" — the value IS the vendor.
+# \s* rather than \s+ because OCR often drops spaces ("Nameofmedical Institution:...").
+_RE_VENDOR_LABEL = re.compile(
+    r"^(?:name\s*of\s*(?:the\s*)?(?:[a-z]+\s*)?(?:institution|company|business|firm|shop|store|hospital|clinic)"
+    r"|vendor|seller|supplier)(?:\s*name)?\s*:\s*(.{3,60})$", re.I)
+
+
 def extract_vendor(sorted_lines: List[str], flat: str, numbers: List[float]) -> Optional[str]:
     """Smart vendor extraction with scoring system."""
     known_overrides = [
@@ -240,9 +249,17 @@ def extract_vendor(sorted_lines: List[str], flat: str, numbers: List[float]) -> 
             return name
 
     candidates = []
+    customer_block_until = -1
     for i, line in enumerate(sorted_lines[:30]):
         cleaned = _RE_CLEAN_HTML.sub("", line).strip()
         cleaned = _RE_MULTI_SPACE.sub(" ", cleaned)
+        # The few lines after "Bill To:" / "Ship To:" name the customer, not the vendor.
+        if _RE_CUSTOMER_HEADER.search(cleaned):
+            customer_block_until = i + 3
+            continue
+        labelled = _RE_VENDOR_LABEL.match(cleaned)
+        if labelled:
+            return labelled.group(1).strip()
         if len(cleaned) < 3 or len(cleaned) > 80:
             continue
         if _RE_JUNK_ONLY.match(cleaned):
@@ -251,6 +268,9 @@ def extract_vendor(sorted_lines: List[str], flat: str, numbers: List[float]) -> 
             continue
 
         score = 0.0
+        # Headings built from document words ("SAMPLE MEDICAL BILL RECEIPT") aren't names.
+        if _RE_NOISE_WORDS.search(cleaned) and not _COMPANY_SUFFIXES.search(cleaned):
+            score -= 2.0
         alpha_count = sum(1 for c in cleaned if c.isalpha())
         alpha_ratio = alpha_count / max(len(cleaned), 1)
         if alpha_ratio < 0.3:
@@ -260,10 +280,16 @@ def extract_vendor(sorted_lines: List[str], flat: str, numbers: List[float]) -> 
             score += 5.0
         if cleaned.istitle() or cleaned.isupper():
             score += 2.0
-        if 1 <= i <= 10:
+        if i == 0:
+            score += 2.0  # the business name usually heads the document
+        elif i <= 10:
             score += 1.5
         elif 10 < i <= 20:
             score += 0.5
+        if i <= customer_block_until:
+            score -= 3.0
+        if _RE_FIELD_LABEL.match(cleaned):
+            score -= 3.0  # "Ship Mode: First Class", "Shipping: $4.29" are fields, not names
         if _RE_ADDRESS_INDICATORS.search(cleaned):
             score -= 3.0
         if re.search(r"\d{1,2}[/-]\d{1,2}[/-]\d{2,4}", cleaned):
@@ -858,9 +884,11 @@ class BillEngine:
         avg_confidence = round(sum(scores) / len(scores), 4) if scores else 0.85
         return sorted_lines, full_text, avg_confidence
 
-    def extract(self, sorted_lines: List[str], full_text: str,
+    @staticmethod
+    def extract(sorted_lines: List[str], full_text: str,
                 fields: Optional[List[str]] = None) -> Dict[str, Any]:
-        """Extract only requested fields."""
+        """Extract only requested fields. Pure text processing — needs no OCR model,
+        so it also serves PDF text layers."""
         if fields is None:
             fields = DEFAULT_FIELDS
 

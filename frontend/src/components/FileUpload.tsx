@@ -1,6 +1,6 @@
 import { useRef, useState, useCallback, useEffect } from 'react';
 import { Upload, Image as ImageIcon, Save, Plus, ChevronLeft, ChevronRight } from 'lucide-react';
-import { useFileUpload, type ReceiptFile } from '../hooks/useFileUpload';
+import { useFileUpload, isPdfFile, pdfToRenderedImage, type ReceiptFile } from '../hooks/useFileUpload';
 import ThumbnailStrip from './ThumbnailStrip';
 import ReceiptPreviewEditor from './ReceiptPreviewEditor';
 import PushBatchButton, { type ReceiptData } from './PushBatchButton';
@@ -115,6 +115,14 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
 
       const extracted = response.data;
       const defaultDraft = makeDraftData(file.file.name);
+
+      // A PDF comes back with its pages rendered as a PNG; use that from here on.
+      if (extracted.preview_png && isPdfFile(file.file)) {
+        const rendered = pdfToRenderedImage(file.file, extracted.preview_png);
+        setFiles(prev => prev.map(item => (
+          item.id === file.id ? { ...item, file: rendered.file, preview: rendered.preview } : item
+        )));
+      }
 
       setReceiptDataMap(prev => {
         const current = prev[file.id] ?? defaultDraft;
@@ -453,7 +461,7 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
         ref={inputRef}
         type="file"
         multiple
-        accept="image/jpeg,image/png,image/jpg,image/webp,image/bmp"
+        accept="image/jpeg,image/png,image/jpg,image/webp,image/bmp,application/pdf,.pdf"
         className="hidden"
         onChange={onInputChange}
       />
@@ -483,7 +491,7 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
                 {isDragging ? 'Drop receipts here!' : 'Click to upload or drag & drop'}
               </h3>
               <p className="text-sm text-slate-500">
-                Support for JPEG, PNG, WebP, and BMP files.
+                Support for JPEG, PNG, WebP, BMP and PDF files.
               </p>
             </div>
           </div>

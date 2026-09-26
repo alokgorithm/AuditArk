@@ -358,16 +358,20 @@ const ReceiptPreviewEditor = ({ files, activeIndex, setActiveIndex, receiptDataM
               onMouseLeave={handlePanEnd}
               style={{ cursor: zoom > 1 ? 'grab' : 'default' }}
             >
-              <img
-                src={activeFile.preview}
-                alt={activeFile.file.name}
-                className="max-h-[calc(100vh-18rem)] w-full object-contain select-none shadow-2xl"
-                draggable={false}
-                style={{
-                  transform: `scale(${zoom}) translate(${pan.x / zoom}px, ${pan.y / zoom}px)`,
-                  transition: isPanningRef.current ? 'none' : 'transform 0.2s ease',
-                }}
-              />
+              {activeFile.preview ? (
+                <img
+                  src={activeFile.preview}
+                  alt={activeFile.file.name}
+                  className="max-h-[calc(100vh-18rem)] w-full object-contain select-none shadow-2xl"
+                  draggable={false}
+                  style={{
+                    transform: `scale(${zoom}) translate(${pan.x / zoom}px, ${pan.y / zoom}px)`,
+                    transition: isPanningRef.current ? 'none' : 'transform 0.2s ease',
+                  }}
+                />
+              ) : (
+                <p className="text-sm font-medium text-slate-400">{activeFile.file.name}</p>
+              )}
 
               {/* OCR scanning overlay */}
               {ocrScanningById?.[activeFile.id] && (
