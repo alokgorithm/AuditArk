@@ -1,22 +1,29 @@
 import { useState, useEffect, useMemo } from 'react';
 import Modal from './modal/Modal';
-import { 
-  useTemplates, 
-  useDefaultTemplate 
+import {
+  useTemplates,
+  useDefaultTemplate,
+  useVoucherMeta
 } from '../hooks/useTemplates';
+import { useQueryClient } from '@tanstack/react-query';
+import { save } from '@tauri-apps/plugin-dialog';
+import { writeFile } from '@tauri-apps/plugin-fs';
+import { mergeVoucherConfig, formatVoucherNo } from './templates/voucherUtils';
+import { useToast } from '../hooks/useToast';
 import { useReceipts } from '../hooks/useReceipts';
 import type { TableColumnDef } from '../types';
-import { 
-  FileText, 
-  FileSpreadsheet, 
-  CheckCircle2, 
-  ArrowRight, 
-  ArrowLeft, 
-  Download, 
+import {
+  FileText,
+  FileSpreadsheet,
+  CheckCircle2,
+  ArrowRight,
+  ArrowLeft,
+  Download,
   Check,
-  AlertCircle
+  AlertCircle,
+  Table2
 } from 'lucide-react';
-import { apiClient, withToken } from '../api/client';
+import { apiClient } from '../api/client';
 
 interface ExportFlowModalProps {
   isOpen: boolean;
@@ -27,8 +34,16 @@ interface ExportFlowModalProps {
 export default function ExportFlowModal({ isOpen, onClose, filters }: ExportFlowModalProps) {
   const [activeStep, setActiveStep] = useState<number>(1);
   const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(null);
-  const [exportFormat, setExportFormat] = useState<'pdf' | 'excel'>('pdf');
+  const [exportFormat, setExportFormat] = useState<'pdf' | 'excel' | 'csv'>('pdf');
   const [columns, setColumns] = useState<(TableColumnDef & { enabled: boolean })[]>([]);
+  // Voucher options edited for this export; they reset when another format is picked.
+  const [voucherOpts, setVoucherOpts] = useState<{
+    templateId: number | null; groupBy?: 'vendor' | 'bill'; startNo?: number; commit?: boolean;
+  }>({ templateId: null });
+  const [isExporting, setIsExporting] = useState(false);
+  const { data: voucherMeta } = useVoucherMeta();
+  const queryClient = useQueryClient();
+  const { addToast } = useToast();
 
   // Fetch templates lists
   const { data: templates = [], isLoading: isLoadingTemplates } = useTemplates();
@@ -54,6 +69,23 @@ export default function ExportFlowModal({ isOpen, onClose, filters }: ExportFlow
   const selectedTemplate = useMemo(() => {
     return templates.find(t => t.id === selectedTemplateId) || null;
   }, [selectedTemplateId, templates]);
+
+  const isVoucher = selectedTemplate?.layout === 'voucher';
+  const voucherCfg = useMemo(
+    () => (isVoucher && voucherMeta ? mergeVoucherConfig(voucherMeta.defaults, selectedTemplate?.voucher_json) : null),
+    [isVoucher, voucherMeta, selectedTemplate],
+  );
+
+  // Unedited options fall back to the format's saved settings.
+  const opts = voucherOpts.templateId === selectedTemplateId ? voucherOpts : { templateId: selectedTemplateId };
+  const groupBy = opts.groupBy ?? voucherCfg?.group_by ?? 'vendor';
+  const startNo = opts.startNo ?? voucherCfg?.numbering.next ?? 1;
+  const commitNumbers = opts.commit ?? true;
+  const setOpt = (patch: Omit<typeof voucherOpts, 'templateId'>) =>
+    setVoucherOpts(prev => ({
+      ...(prev.templateId === selectedTemplateId ? prev : { templateId: selectedTemplateId }),
+      ...patch,
+    }));
 
   useEffect(() => {
     if (selectedTemplate?.table_columns_json) {
@@ -81,36 +113,72 @@ export default function ExportFlowModal({ isOpen, onClose, filters }: ExportFlow
     }
   };
 
-  // Trigger export file download
-  const handleExport = () => {
+  // Generate the file and save it where the user chooses. The location is asked
+  // first, so cancelling never uses up voucher numbers.
+  const handleExport = async () => {
     if (!selectedTemplate) return;
 
-    const baseUrl = exportFormat === 'pdf' ? '/api/export/pdf/v2' : '/api/export/excel/v2';
+    const ext = exportFormat === 'excel' ? 'xlsx' : exportFormat;
+    const stamp = new Date().toISOString().slice(0, 10);
+    const fileName = `${selectedTemplate.template_name.replace(/[^\w-]+/g, '_')}_${stamp}.${ext}`;
+    const inTauri = '__TAURI_INTERNALS__' in window;
 
-    const queryParams = new URLSearchParams();
-    if (selectedTemplateId) {
-      queryParams.append('template_id', selectedTemplateId.toString());
+    let targetPath: string | null = null;
+    if (inTauri) {
+      targetPath = await save({
+        title: 'Save export',
+        defaultPath: fileName,
+        filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
+      });
+      if (!targetPath) return;
     }
 
-    // Filter columns that are toggled "enabled" and pass them as serialized override JSON
-    const activeCols = columns
-      .filter(c => c.enabled)
-      .map(({ enabled, ...rest }) => rest);
-    
-    queryParams.append('columns', JSON.stringify(activeCols));
-
-    // Append active filters
+    const queryParams = new URLSearchParams();
+    queryParams.append('template_id', selectedTemplate.id.toString());
+    if (isVoucher) {
+      queryParams.append('group_by', groupBy);
+      queryParams.append('start_no', String(startNo));
+      queryParams.append('commit_numbers', String(commitNumbers));
+    } else {
+      const activeCols = columns
+        .filter(c => c.enabled)
+        .map(({ enabled, ...rest }) => rest);
+      queryParams.append('columns', JSON.stringify(activeCols));
+    }
     if (filters) {
       Object.entries(filters).forEach(([key, val]) => {
         if (val !== undefined && val !== null && val !== '') {
-          queryParams.append(key, val.toString());
+          queryParams.append(key, String(val));
         }
       });
     }
 
-    const downloadUrl = `${apiClient.defaults.baseURL || ''}${baseUrl}?${queryParams.toString()}`;
-    window.open(withToken(downloadUrl), '_blank');
-    onClose();
+    setIsExporting(true);
+    try {
+      const { data } = await apiClient.get(`/api/export/${exportFormat}/v2?${queryParams.toString()}`, {
+        responseType: 'arraybuffer',
+        timeout: 5 * 60 * 1000,
+      });
+      const bytes = new Uint8Array(data as ArrayBuffer);
+      if (targetPath) {
+        await writeFile(targetPath, bytes);
+      } else {
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob([bytes]));
+        link.download = fileName;
+        link.click();
+        URL.revokeObjectURL(link.href);
+      }
+      if (isVoucher && commitNumbers) {
+        queryClient.invalidateQueries({ queryKey: ['templates'] });
+      }
+      addToast(targetPath ? `Saved to ${targetPath}` : 'Export downloaded', 'success');
+      onClose();
+    } catch {
+      addToast('Export failed. Please try again.', 'error');
+    } finally {
+      setIsExporting(false);
+    }
   };
 
   // Render filter pills for summary page
@@ -128,7 +196,7 @@ export default function ExportFlowModal({ isOpen, onClose, filters }: ExportFlow
           if (key === 'hostel_no') label = `Hostel ${val}`;
           if (key === 'date_from') label = `From: ${val}`;
           if (key === 'date_to') label = `To: ${val}`;
-          
+
           return (
             <span key={key} className="px-2 py-0.5 bg-slate-100 border border-slate-200 text-slate-700 text-[10px] font-bold rounded-full uppercase tracking-wider">
               {label}
@@ -158,18 +226,18 @@ export default function ExportFlowModal({ isOpen, onClose, filters }: ExportFlow
           <div className="flex items-center gap-2 mt-4">
             {[
               { num: 1, label: 'Design Template' },
-              { num: 2, label: 'Table Fields' },
+              { num: 2, label: isVoucher ? 'Voucher Options' : 'Table Fields' },
               { num: 3, label: 'Record Filters' },
               { num: 4, label: 'Download Document' }
             ].map((step) => (
-              <div 
+              <div
                 key={step.num}
                 className="flex-1 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider relative"
               >
-                <div 
+                <div
                   className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 text-[10px] ${
-                    activeStep >= step.num 
-                      ? 'bg-[#1F4E79] text-white' 
+                    activeStep >= step.num
+                      ? 'bg-[#1F4E79] text-white'
                       : 'bg-slate-200 text-slate-500'
                   }`}
                 >
@@ -205,21 +273,21 @@ export default function ExportFlowModal({ isOpen, onClose, filters }: ExportFlow
                   {templates.map((tpl) => {
                     const isSelected = selectedTemplateId === tpl.id;
                     const colsCount = JSON.parse(tpl.table_columns_json || '[]').length;
-                    
+
                     return (
-                      <div 
+                      <div
                         key={tpl.id}
                         onClick={() => setSelectedTemplateId(tpl.id)}
                         className={`border rounded-xl p-3.5 cursor-pointer transition-all duration-200 select-none flex flex-col gap-2 relative ${
-                          isSelected 
-                            ? 'border-[#1F4E79] bg-slate-50/50 shadow-md ring-1 ring-[#1F4E79]/20' 
+                          isSelected
+                            ? 'border-[#1F4E79] bg-slate-50/50 shadow-md ring-1 ring-[#1F4E79]/20'
                             : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50/20'
                         }`}
                       >
                         {isSelected && (
                           <CheckCircle2 size={16} className="text-[#1F4E79] absolute top-3 right-3" />
                         )}
-                        
+
                         <div className="flex flex-col pr-6">
                           <span className="text-xs font-bold text-slate-800">{tpl.template_name}</span>
                           <span className="text-[10px] text-slate-400 uppercase font-semibold tracking-wider mt-0.5">
@@ -250,8 +318,52 @@ export default function ExportFlowModal({ isOpen, onClose, filters }: ExportFlow
             </div>
           )}
 
+          {/* STEP 2 (voucher formats): grouping and numbering for this export */}
+          {activeStep === 2 && isVoucher && voucherCfg && (
+            <div className="flex flex-col gap-5 h-full">
+              <div>
+                <h3 className="text-sm font-bold text-slate-800">Voucher Options</h3>
+                <p className="text-xs text-slate-400 mt-0.5">These apply to this export only. Change the defaults in the format settings.</p>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">Bills per voucher</span>
+                <div className="flex gap-2">
+                  {([['vendor', 'One voucher per vendor'], ['bill', 'One voucher per bill']] as const).map(([val, text]) => (
+                    <button key={val} type="button" onClick={() => setOpt({ groupBy: val })}
+                      className={`flex-1 px-3 py-2.5 rounded-xl border text-xs font-bold transition-all ${
+                        groupBy === val ? 'bg-slate-100 text-[#1F4E79] border-slate-300' : 'bg-white text-slate-500 border-slate-200 hover:bg-slate-50'}`}>
+                      {text}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {voucherCfg.numbering.enabled ? (
+                <div className="flex flex-col gap-2 rounded-xl border border-slate-200 p-4">
+                  <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">Voucher numbers</span>
+                  <div className="flex items-center gap-3">
+                    <label className="text-xs text-slate-600">First Vr. No.</label>
+                    <input type="number" min={1} value={startNo}
+                      onChange={e => setOpt({ startNo: Math.max(1, parseInt(e.target.value) || 1) })}
+                      className="w-24 text-sm p-2 rounded-lg border border-slate-200" />
+                    <span className="font-mono text-sm font-bold text-[#1F4E79]">{formatVoucherNo(voucherCfg.numbering, startNo)}</span>
+                  </div>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" checked={commitNumbers} onChange={e => setOpt({ commit: e.target.checked })}
+                      className="w-4 h-4 rounded border-slate-300 text-[#1F4E79]" />
+                    <span className="text-xs text-slate-700">Save the counter so the next export continues from here</span>
+                  </label>
+                  <span className="text-[10px] text-slate-400">Untick to re-print vouchers without using up numbers.</span>
+                </div>
+              ) : (
+                <p className="text-xs text-slate-500">Auto-numbering is off for this format; Vr. No. will be left blank.</p>
+              )}
+            </div>
+          )}
+
           {/* STEP 2: Export-Time Dynamic Column Overrides */}
-          {activeStep === 2 && (
+          {activeStep === 2 && !isVoucher && (
             <div className="flex flex-col gap-4 h-full">
               <div>
                 <h3 className="text-sm font-bold text-slate-800">Customize Table Columns</h3>
@@ -269,14 +381,14 @@ export default function ExportFlowModal({ isOpen, onClose, filters }: ExportFlow
 
                 <div className="flex-1 overflow-y-auto divide-y divide-slate-100 p-1">
                   {columns.map((col, idx) => (
-                    <div 
+                    <div
                       key={col.field}
                       className={`grid grid-cols-12 items-center p-2.5 transition-colors ${
                         col.enabled ? 'bg-white' : 'bg-slate-50/50 opacity-60'
                       }`}
                     >
                       <div className="col-span-1 flex justify-center">
-                        <input 
+                        <input
                           type="checkbox"
                           checked={col.enabled}
                           onChange={(e) => {
@@ -287,7 +399,7 @@ export default function ExportFlowModal({ isOpen, onClose, filters }: ExportFlow
                           className="h-4 w-4 rounded accent-[#1F4E79]"
                         />
                       </div>
-                      
+
                       <div className="col-span-4 pl-2 flex flex-col">
                         <span className="text-xs font-bold text-slate-800">{col.label}</span>
                         <span className="text-[9px] text-slate-400 font-semibold uppercase">{col.field}</span>
@@ -361,9 +473,9 @@ export default function ExportFlowModal({ isOpen, onClose, filters }: ExportFlow
                 <p className="text-xs text-slate-400 mt-0.5">Ready to render! Select your preferred output document type.</p>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-3 gap-4">
                 {/* PDF Option Card */}
-                <div 
+                <div
                   onClick={() => setExportFormat('pdf')}
                   className={`border rounded-2xl p-5 cursor-pointer transition-all duration-200 flex flex-col items-center text-center gap-3 select-none ${
                     exportFormat === 'pdf'
@@ -384,7 +496,7 @@ export default function ExportFlowModal({ isOpen, onClose, filters }: ExportFlow
                 </div>
 
                 {/* Excel Option Card */}
-                <div 
+                <div
                   onClick={() => setExportFormat('excel')}
                   className={`border rounded-2xl p-5 cursor-pointer transition-all duration-200 flex flex-col items-center text-center gap-3 select-none ${
                     exportFormat === 'excel'
@@ -400,6 +512,27 @@ export default function ExportFlowModal({ isOpen, onClose, filters }: ExportFlow
                     <span className="text-[10px] text-slate-400 font-semibold mt-1">Summation formulas, dynamic header rows, zebra styling & auto-fit columns.</span>
                   </div>
                   {exportFormat === 'excel' && (
+                    <CheckCircle2 size={16} className="text-[#1F4E79] mt-2" />
+                  )}
+                </div>
+
+                {/* CSV Option Card */}
+                <div
+                  onClick={() => setExportFormat('csv')}
+                  className={`border rounded-2xl p-5 cursor-pointer transition-all duration-200 flex flex-col items-center text-center gap-3 select-none ${
+                    exportFormat === 'csv'
+                      ? 'border-[#1F4E79] bg-slate-50/50 shadow-md ring-1 ring-[#1F4E79]/20'
+                      : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50/20'
+                  }`}
+                >
+                  <div className="w-12 h-12 bg-slate-100 text-slate-600 rounded-full flex items-center justify-center shrink-0 shadow-sm border border-slate-200">
+                    <Table2 size={24} />
+                  </div>
+                  <div className="flex flex-col">
+                    <span className="text-xs font-bold text-slate-800">CSV (plain data)</span>
+                    <span className="text-[10px] text-slate-400 font-semibold mt-1">Opens in Excel or imports into other software.</span>
+                  </div>
+                  {exportFormat === 'csv' && (
                     <CheckCircle2 size={16} className="text-[#1F4E79] mt-2" />
                   )}
                 </div>
@@ -427,11 +560,11 @@ export default function ExportFlowModal({ isOpen, onClose, filters }: ExportFlow
             <button
               type="button"
               onClick={handleExport}
-              disabled={receiptCount === 0}
+              disabled={receiptCount === 0 || isExporting}
               className="rounded-xl bg-[#1F4E79] hover:bg-[#163b5c] px-5 py-2 text-xs font-bold text-white shadow-md hover:shadow-lg transition flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Download size={14} />
-              Generate & Download
+              {isExporting ? 'Generating…' : 'Generate & Save'}
             </button>
           ) : (
             <button

@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../api/client';
-import type { ExportTemplate } from '../types';
+import type { ExportTemplate, VoucherMeta } from '../types';
 
 export type TemplatePayload = Omit<ExportTemplate, 'id' | 'created_at' | 'updated_at' | 'is_system'> & {
   id?: number;
@@ -129,5 +129,18 @@ export const useUploadLogo = () => {
       );
       return data;
     },
+  });
+};
+
+
+/** Defaults, suggestions and placeholders for the purchase-voucher format editor. */
+export const useVoucherMeta = () => {
+  return useQuery({
+    queryKey: ['templates', 'meta', 'voucher'],
+    queryFn: async () => {
+      const { data } = await apiClient.get<VoucherMeta>('/api/templates/meta/voucher');
+      return data;
+    },
+    staleTime: Infinity,
   });
 };

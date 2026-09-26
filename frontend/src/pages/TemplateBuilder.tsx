@@ -37,6 +37,8 @@ const resolveImagePath = (path: string | null | undefined): string => {
 };
 import SignatureDesigner from '../components/templates/SignatureDesigner';
 import TemplatePreview from '../components/templates/TemplatePreview';
+import VoucherSettings from '../components/templates/VoucherSettings';
+import VoucherPdfPreview from '../components/templates/VoucherPdfPreview';
 import { useToast } from '../hooks/useToast';
 
 // Default values for a blank new template
@@ -85,6 +87,8 @@ const DEFAULT_NEW_TEMPLATE: Omit<ExportTemplate, 'id' | 'created_at' | 'updated_
   logo_layout: 'stacked',
   logo_width: 80,
   is_double_page: 0,
+  layout: 'table',
+  voucher_json: null,
   
   is_default: 0
 };
@@ -105,6 +109,7 @@ export default function TemplateBuilder() {
   // Accordion active sections
   const [activeSections, setActiveSections] = useState<Record<string, boolean>>({
     general: true,
+    voucher: true,
     header: false,
     watermark: false,
     certification: false,
@@ -152,7 +157,9 @@ export default function TemplateBuilder() {
         is_default: template.is_default,
         logo_layout: template.logo_layout || 'stacked',
         logo_width: template.logo_width || 80,
-        is_double_page: template.is_double_page || 0
+        is_double_page: template.is_double_page || 0,
+        layout: template.layout || 'table',
+        voucher_json: template.voucher_json || null
       });
     }
   }, [isEditMode, template]);
@@ -353,6 +360,28 @@ export default function TemplateBuilder() {
                     />
                   </div>
 
+                  {/* Layout: table report or purchase voucher */}
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-xs font-bold text-slate-700 uppercase tracking-wider">Format Type</label>
+                    <div className="flex gap-2">
+                      {([['table', 'Table report', 'Rows & columns ledger'], ['voucher', 'Purchase voucher', 'Payment form + certificate page']] as const).map(([val, title, hint]) => (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() => handleFieldChange('layout', val)}
+                          className={`flex flex-col items-start gap-0.5 px-3 py-2 rounded-xl border text-left flex-1 transition-all ${
+                            (formState.layout || 'table') === val
+                              ? 'bg-slate-100 text-[#1F4E79] border-slate-300'
+                              : 'bg-white text-slate-500 border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          <span className="text-xs font-bold">{title}</span>
+                          <span className="text-[10px] text-slate-400">{hint}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   {/* Template Type */}
                   <div className="flex flex-col gap-1.5">
                     <label className="text-xs font-bold text-slate-700 uppercase tracking-wider">Supported Formats</label>
@@ -404,6 +433,7 @@ export default function TemplateBuilder() {
                   </label>
 
                   {/* Enable Double-Page Institutional Layout */}
+                  {formState.layout !== 'voucher' && (
                   <label className="flex items-center gap-2.5 bg-slate-50 p-3 rounded-xl border border-slate-100 cursor-pointer">
                     <input
                       type="checkbox"
@@ -416,6 +446,7 @@ export default function TemplateBuilder() {
                       <span className="text-[10px] text-slate-400">Page 1: Ledger Table Grid, Page 2: Certification Voucher.</span>
                     </div>
                   </label>
+                  )}
                 </div>
               )}
             </div>
@@ -604,6 +635,28 @@ export default function TemplateBuilder() {
               )}
             </div>
 
+            {formState.layout === 'voucher' && (
+              <div className="flex flex-col">
+                <button
+                  onClick={() => toggleSection('voucher')}
+                  className="flex items-center justify-between w-full p-4 font-bold text-slate-700 hover:bg-slate-50 transition-colors text-left"
+                >
+                  <span className="flex items-center gap-2 text-sm">
+                    <FileText size={16} className="text-[#1F4E79]" />
+                    Voucher Settings
+                  </span>
+                  {activeSections.voucher ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                </button>
+                {activeSections.voucher && (
+                  <VoucherSettings
+                    value={formState.voucher_json}
+                    onChange={(json) => handleFieldChange('voucher_json', json)}
+                  />
+                )}
+              </div>
+            )}
+
+            {formState.layout !== 'voucher' && (<>
             {/* Accordion 3: Background Watermark Section */}
             <div className="flex flex-col">
               <button
@@ -835,6 +888,9 @@ export default function TemplateBuilder() {
               )}
             </div>
 
+            </>)}
+
+            {formState.layout !== 'voucher' && (<>
             {/* Accordion 7: Theme & Typography */}
             <div className="flex flex-col">
               <button
@@ -981,12 +1037,15 @@ export default function TemplateBuilder() {
                 </div>
               )}
             </div>
+            </>)}
           </div>
         </div>
 
         {/* Right Preview area (Large Screen sticky display) */}
         <div className="flex-1 flex flex-col items-center p-8 overflow-y-auto bg-slate-100">
-          <TemplatePreview template={formState} />
+          {formState.layout === 'voucher'
+            ? <VoucherPdfPreview template={formState} />
+            : <TemplatePreview template={formState} />}
         </div>
       </div>
     </div>

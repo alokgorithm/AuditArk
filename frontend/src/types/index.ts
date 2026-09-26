@@ -242,11 +242,40 @@ export interface ExportTemplate {
   logo_layout?: 'stacked' | 'parallel';
   logo_width?: number;
   is_double_page?: number; // 0 or 1
+  layout?: 'table' | 'voucher';
+  voucher_json?: string | null; // serialized VoucherConfig (voucher layout only)
   
   is_default: number; // 0 or 1
   is_system: number; // 0 or 1
   created_at: string;
   updated_at: string;
+}
+
+export interface VoucherCertificateBlock {
+  type: 'text' | 'signatures';
+  text?: string;          // type 'text'; supports {amount}, {amount_words}, {vendor}, {voucher_no}, {dated}
+  labels?: string[];      // type 'signatures'; one entry per signature, may be multi-line
+  align?: 'left' | 'center' | 'right'; // single-signature position
+}
+
+export interface VoucherConfig {
+  subtitle: string;
+  group_by: 'vendor' | 'bill';
+  particulars: string;    // pattern, e.g. "[Bill No. {invoice_no}][ — {remarks}]"
+  remarks: string;
+  show_qty_rate: boolean;
+  date_format: string;    // Python strftime, e.g. "%d-%m-%Y"
+  dated: 'export_date' | 'last_bill_date' | 'blank';
+  numbering: { enabled: boolean; prefix: string; next: number; pad: number };
+  certificate_title: string;
+  certificate: VoucherCertificateBlock[];
+}
+
+export interface VoucherMeta {
+  defaults: VoucherConfig;
+  particulars_suggestions: { label: string; pattern: string }[];
+  placeholders: string[];
+  text_placeholders: string[];
 }
 
 export interface ExportHistory {
