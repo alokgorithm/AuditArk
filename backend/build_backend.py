@@ -84,6 +84,7 @@ def build():
         "--add-data=models:models",
         "--add-data=routes:routes",
         "--add-data=services:services",
+        "--add-data=assets:assets",
     ])
 
     print(f"Backend built successfully at {dist_path / 'backend'}!")

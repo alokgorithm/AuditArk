@@ -31,6 +31,9 @@ IMAGES_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA_DIR / "receipts.db"
 LEGACY_DB_PATH = BASE_DIR / "receipts.db" if getattr(sys, "frozen", False) else None
 
+# Built-in brand images (logo, watermark) shipped with the app, served at /brand/...
+BRAND_DIR = (Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets" / "brand")
+
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".tif", ".webp"}
 
 # Server

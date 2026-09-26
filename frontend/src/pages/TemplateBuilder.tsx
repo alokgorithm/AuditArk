@@ -3,7 +3,6 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { 
   ArrowLeft, 
   Save, 
-  Sparkles, 
   FileText, 
   FileSpreadsheet, 
   Image as ImageIcon,
@@ -341,7 +340,7 @@ export default function TemplateBuilder() {
                 className="flex items-center justify-between w-full p-4 font-bold text-slate-700 hover:bg-slate-50 transition-colors text-left"
               >
                 <span className="flex items-center gap-2 text-sm">
-                  <Sparkles size={16} className="text-[#1F4E79]" />
+                  <SettingsIcon size={16} className="text-[#1F4E79]" />
                   1. General Info
                 </span>
                 {activeSections.general ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
@@ -409,7 +408,7 @@ export default function TemplateBuilder() {
                             </>
                           ) : (
                             <>
-                              <Sparkles size={14} className="text-[#1F4E79]" />
+                              <FileText size={14} className="text-[#1F4E79]" />
                               Both
                             </>
                           )}

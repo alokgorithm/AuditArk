@@ -13,8 +13,19 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
 
-from config import DATA_DIR
+from config import BRAND_DIR, DATA_DIR
 import services.template_service as service
+
+def _inr(num: float) -> str:
+    """Indian digit grouping with 2 decimals: 125430.5 -> '1,25,430.50'."""
+    sign = "-" if num < 0 else ""
+    whole, frac = f"{abs(num):.2f}".split(".")
+    if len(whole) > 3:
+        head, tail = whole[:-3], whole[-3:]
+        head = ",".join([head[max(0, i - 2):i] for i in range(len(head), 0, -2)][::-1])
+        whole = f"{head},{tail}"
+    return f"{sign}{whole}.{frac}"
+
 
 class TemplatePDFRenderer:
     def __init__(self, template: Dict[str, Any], receipts: List[Dict[str, Any]], context: Dict[str, Any]):
@@ -49,6 +60,8 @@ class TemplatePDFRenderer:
             rel_parts = path_str.replace("/data/", "", 1)
             abs_path = Path(DATA_DIR) / rel_parts
             return str(abs_path)
+        if path_str.startswith("/brand/"):
+            return str(BRAND_DIR / Path(path_str).name)
         return path_str
 
     def draw_background_watermark(self, canvas, doc):
@@ -271,18 +284,23 @@ class TemplatePDFRenderer:
             self.draw_footer(canvas, doc)
         return callback
 
-    def _make_cell(self, text: Any, align: str, is_header: bool = False) -> Paragraph:
-        """Helper to construct cell paragraphs with correct alignment and font sizing."""
+    def _make_cell(self, text: Any, align: str, is_header: bool = False, is_total: bool = False) -> Paragraph:
+        """Helper to construct cell paragraphs with correct alignment and font sizing.
+
+        Header cells are white on the theme colour; total cells are bold dark text
+        on the light totals row.
+        """
         alignment_map = {"left": 0, "center": 1, "right": 2}
         cell_align = alignment_map.get(align, 0)
+        bold = is_header or is_total
         
         p_style = ParagraphStyle(
-            name=f"Cell_{align}_{is_header}",
-            fontName=f"{self.font_family}-Bold" if is_header else self.font_family,
-            fontSize=self.font_size - (1 if is_header else 2),
-            textColor=colors.white if is_header else colors.HexColor("#333333"),
+            name=f"Cell_{align}_{is_header}_{is_total}",
+            fontName=f"{self.font_family}-Bold" if bold else self.font_family,
+            fontSize=self.font_size - (1 if bold else 2),
+            textColor=colors.white if is_header else colors.HexColor("#1A1A1A" if is_total else "#333333"),
             alignment=cell_align,
-            leading=self.font_size + (1 if is_header else -1)
+            leading=self.font_size + (1 if bold else -1)
         )
         return Paragraph(str(text), p_style)
 
@@ -294,7 +312,7 @@ class TemplatePDFRenderer:
         if format_mask == "currency":
             try:
                 num = float(val)
-                return f"₹{num:,.2f}"
+                return _inr(num)  # currency goes in the column label, e.g. "Amount (Rs.)"
             except ValueError:
                 return str(val)
                 
@@ -420,9 +438,9 @@ class TemplatePDFRenderer:
         # Total Sum Row
         total_row_cells = []
         if show_row_nums == 1:
-            total_row_cells.append(self._make_cell("TOTAL", "left", is_header=True))
+            total_row_cells.append(self._make_cell("TOTAL", "left", is_total=True))
         else:
-            total_row_cells.append(self._make_cell("TOTAL", "left", is_header=True))
+            total_row_cells.append(self._make_cell("TOTAL", "left", is_total=True))
             
         start_cell_idx = 1 if show_row_nums == 1 else 1
         
@@ -436,11 +454,11 @@ class TemplatePDFRenderer:
             
             total_val = ""
             # If financial fields, sum it up
-            if field in ["grand_total", "total_tax", "amount", "tax", "sub_total"]:
+            if field in ["grand_total", "total", "total_tax", "amount", "tax", "sub_total"]:
                 sum_val = sum(float(r.get(field) or 0.0) for r in self.receipts)
                 total_val = self._format_cell_value(sum_val, "currency")
                 
-            total_row_cells.append(self._make_cell(total_val, align, is_header=True))
+            total_row_cells.append(self._make_cell(total_val, align, is_total=True))
             
         table_rows.append(total_row_cells)
         
@@ -480,6 +498,8 @@ class TemplatePDFRenderer:
             
             # Format total row
             ("LINEABOVE", (0, -1), (-1, -1), 1.5, self.primary_color),
+            # "Total" label spans the first two cells (the Sr. column alone is too narrow)
+            ("SPAN", (0, -1), (1, -1)),
             ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#F8FAFC")),
         ]
         
@@ -703,9 +723,9 @@ class TemplatePDFRenderer:
         # Total Sum Row
         total_row_cells = []
         if show_row_nums == 1:
-            total_row_cells.append(self._make_cell("Total", "center", is_header=True))
+            total_row_cells.append(self._make_cell("Total", "center", is_total=True))
         else:
-            total_row_cells.append(self._make_cell("Total Sum", "left", is_header=True))
+            total_row_cells.append(self._make_cell("Total Sum", "left", is_total=True))
             
         for c_idx, col in enumerate(cols):
             if col["field"] == "row_num":
@@ -722,7 +742,7 @@ class TemplatePDFRenderer:
                 sum_val = sum(float(r.get(mapped_field) or r.get(field) or 0.0) for r in self.receipts)
                 total_val = self._format_cell_value(sum_val, "currency")
                 
-            total_row_cells.append(self._make_cell(total_val, align, is_header=True))
+            total_row_cells.append(self._make_cell(total_val, align, is_total=True))
             
         table_rows.append(total_row_cells)
         
@@ -758,6 +778,8 @@ class TemplatePDFRenderer:
             ("LEFTPADDING", (0, 0), (-1, -1), 6),
             ("RIGHTPADDING", (0, 0), (-1, -1), 6),
             ("LINEABOVE", (0, -1), (-1, -1), 1.5, self.primary_color),
+            # "Total" label spans the first two cells (the Sr. column alone is too narrow)
+            ("SPAN", (0, -1), (1, -1)),
             ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#F8FAFC")),
         ]
         

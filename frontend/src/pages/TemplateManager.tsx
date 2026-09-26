@@ -9,7 +9,6 @@ import {
   Edit, 
   FileText, 
   FileSpreadsheet, 
-  Sparkles, 
   ShieldCheck, 
   Columns,
   Signature
@@ -155,7 +154,7 @@ export default function TemplateManager() {
           {/* User Custom Templates */}
           <div>
             <h2 className="text-lg font-bold text-slate-700 mb-4 flex items-center gap-2">
-              <Sparkles className="w-5 h-5 text-amber-500" />
+              <FileStack className="w-5 h-5 text-[#1F4E79]" />
               My Templates
               <span className="text-xs font-normal text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">
                 {userTemplates.length}
@@ -304,7 +303,6 @@ function TemplateCard({
             </span>
           ) : (
             <span className="flex items-center gap-1 text-[10px] font-semibold text-[#1F4E79] bg-[#F2F7FB] border border-[#1f4e79]/10 px-2 py-0.5 rounded-full uppercase tracking-wider">
-              <Sparkles size={10} />
               Custom
             </span>
           )}

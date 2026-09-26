@@ -26,6 +26,7 @@ def init_db():
 
         # Seed system templates if not present
         _seed_system_templates(conn)
+        _upgrade_system_templates(conn)
         _seed_voucher_template(conn)
 
     print("Database initialized.")
@@ -289,6 +290,66 @@ def _run_migrations(conn):
             print("  Migration: added 'voucher_json' column to export_templates")
 
     conn.commit()
+
+
+def _upgrade_system_templates(conn):
+    """Rewrite built-in templates to the current definitions, once per version.
+
+    Rows are updated in place (by id) rather than deleted, because export
+    history references them. If a built-in template was the default (or none
+    was), the first new built-in becomes the default; a user's own default is kept.
+    """
+    from database.seed_templates import SYSTEM_TEMPLATES, SYSTEM_TEMPLATES_VERSION
+    from services.template_service import create_template
+
+    row = conn.execute("SELECT value FROM user_settings WHERE key = 'system_templates_version'").fetchone()
+    if row and int(row[0]) >= SYSTEM_TEMPLATES_VERSION:
+        return
+
+    existing = [r[0] for r in conn.execute("SELECT id FROM export_templates WHERE is_system = 1 ORDER BY id")]
+    default_row = conn.execute("SELECT is_system FROM export_templates WHERE is_default = 1").fetchone()
+    reset_default = default_row is None or default_row[0] == 1
+
+    ids = []
+    for i, tpl in enumerate(SYSTEM_TEMPLATES):
+        values = {k: v for k, v in tpl.items() if k != "is_default"}
+        if i < len(existing) and values.get("layout") == "voucher":
+            values["voucher_json"] = _keep_voucher_counter(conn, existing[i], values["voucher_json"])
+        if i < len(existing):
+            cols = ", ".join(f"{k} = ?" for k in values)
+            conn.execute(f"UPDATE export_templates SET {cols}, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                         (*values.values(), existing[i]))
+            ids.append(existing[i])
+        else:
+            ids.append(create_template(conn, {**values, "is_default": 0})["id"])
+    # Any older built-ins beyond the new set become ordinary (editable, deletable) templates.
+    for extra in existing[len(SYSTEM_TEMPLATES):]:
+        conn.execute("UPDATE export_templates SET is_system = 0 WHERE id = ?", (extra,))
+
+    if reset_default and ids:
+        conn.execute("UPDATE export_templates SET is_default = 0")
+        conn.execute("UPDATE export_templates SET is_default = 1 WHERE id = ?", (ids[0],))
+
+    conn.execute(
+        "INSERT INTO user_settings (key, value) VALUES ('system_templates_version', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (str(SYSTEM_TEMPLATES_VERSION),),
+    )
+    print(f"  Upgraded built-in export templates to version {SYSTEM_TEMPLATES_VERSION}")
+
+
+def _keep_voucher_counter(conn, template_id: int, new_json: str) -> str:
+    """Carry an existing voucher counter over when a built-in voucher is upgraded."""
+    row = conn.execute("SELECT voucher_json FROM export_templates WHERE id = ?", (template_id,)).fetchone()
+    try:
+        old_next = json.loads(row[0] or "{}").get("numbering", {}).get("next") if row else None
+    except (TypeError, ValueError):
+        old_next = None
+    if not old_next:
+        return new_json
+    data = json.loads(new_json)
+    data.setdefault("numbering", {})["next"] = old_next
+    return json.dumps(data)
 
 
 def _seed_voucher_template(conn):

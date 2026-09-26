@@ -91,7 +91,7 @@ def voucher_setup(auth_client):
             insert_receipt(conn, {**{k: v for k, v in r.items() if k != "id"}, "batch_id": batch["id"],
                                   "status": "reviewed"})
     templates = auth_client.get("/api/templates").json()
-    tpl = next(t for t in templates if t["layout"] == "voucher")
+    tpl = next(t for t in templates if t["template_name"] == "Hostel Purchase Voucher")
     return batch["id"], tpl
 
 
@@ -165,3 +165,22 @@ def test_voucher_meta_and_preview(auth_client, voucher_setup):
     resp = auth_client.post("/api/templates/preview", json=payload)
     assert resp.status_code == 200
     assert resp.headers["content-type"] == "application/pdf"
+
+
+def test_builtin_templates_are_auditark_branded(auth_client):
+    templates = auth_client.get("/api/templates").json()
+    builtin = [t for t in templates if t["is_system"] == 1]
+    names = {t["template_name"] for t in builtin}
+    assert "AuditArk Standard Ledger" in names and "AuditArk Purchase Voucher" in names
+    assert not any("KURUKSHETRA" in (t["header_text"] or "") for t in builtin)
+    assert all(t["primary_color"].upper() not in ("#C62828", "#E65100") for t in builtin)  # no red/orange
+
+
+def test_brand_images_served_and_used_in_pdf(auth_client, voucher_setup):
+    assert auth_client.get("/brand/auditark_watermark.png").status_code == 200
+    batch_id, _ = voucher_setup
+    templates = auth_client.get("/api/templates").json()
+    ledger = next(t for t in templates if t["template_name"] == "AuditArk Standard Ledger")
+    resp = auth_client.get(f"/api/export/pdf/v2?template_id={ledger['id']}&batch_id={batch_id}")
+    assert resp.status_code == 200
+    assert b"/Image" in resp.content  # logo and watermark embedded

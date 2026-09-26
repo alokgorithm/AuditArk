@@ -28,7 +28,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 # Ensure backend package is on path for PyInstaller compatibility
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from config import HOST, PORT, DATA_DIR, API_TOKEN, CORS_ORIGINS, CORS_ORIGIN_REGEX, ALLOWED_HOSTS
+from config import HOST, PORT, DATA_DIR, BRAND_DIR, API_TOKEN, CORS_ORIGINS, CORS_ORIGIN_REGEX, ALLOWED_HOSTS
 from database.init_db import init_db
 from services.backup_service import auto_backup_if_due
 from routes.batches import router as batches_router
@@ -117,6 +117,8 @@ app.include_router(backups_router)
 try:
     from fastapi.staticfiles import StaticFiles
     app.mount("/data", StaticFiles(directory=str(DATA_DIR)), name="data")
+    if BRAND_DIR.is_dir():
+        app.mount("/brand", StaticFiles(directory=str(BRAND_DIR)), name="brand")
 except Exception:
     pass
 

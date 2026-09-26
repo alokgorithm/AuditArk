@@ -3,7 +3,7 @@ import { FilterBar } from '../components/FilterBar';
 import type { FilterState } from '../components/FilterBar';
 import { useReceipts } from '../hooks/useReceipts';
 import type { ReceiptQueryParams } from '../hooks/useReceipts';
-import { FileSpreadsheet, FileText, Download, Sparkles } from 'lucide-react';
+import { FileSpreadsheet, FileText, Download } from 'lucide-react';
 import { apiClient } from '../api/client';
 import { formatCurrency } from '../utils/formatters';
 import { useModal } from '../components/modal/useModal';
@@ -90,10 +90,7 @@ export default function Exports() {
           <div className="flex flex-col md:flex-row items-start md:items-center justify-between bg-gradient-to-r from-[#F2F7FB] to-white border-2 border-[#1F4E79]/20 p-6 rounded-2xl shadow-sm relative overflow-hidden">
             <div className="absolute right-0 top-0 h-full w-1/3 bg-radial-gradient from-transparent to-[#1F4E79]/5 pointer-events-none" />
             <div className="flex-1 pr-4 mb-4 md:mb-0">
-              <div className="flex items-center gap-2 text-[#1F4E79]">
-                <Sparkles size={16} className="animate-pulse" />
-                <span className="font-extrabold text-[#1F4E79] uppercase tracking-wider text-[10px]">V3.0 Smart Engine</span>
-              </div>
+              <span className="font-extrabold text-[#1F4E79] uppercase tracking-wider text-[10px]">Recommended</span>
               <h3 className="font-bold text-slate-800 text-lg mt-1">Template-Driven Custom Export</h3>
               <p className="text-xs text-slate-500 mt-1 max-w-xl">
                 Configure visually designed templates with background watermarks, custom header styling, bottom signatures, and select dynamic table columns. Export to styled PDFs or high-fidelity Excel workbooks with sum formulas.

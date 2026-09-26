@@ -52,3 +52,9 @@ def test_total_tax(text, expected):
 ])
 def test_discount_with_percentage_label(text, expected):
     assert engine.extract(text.split("  "), text, fields=ALL_FIELD_NAMES)["discount"] == expected
+
+
+def test_implausible_tax_is_ignored():
+    # OCR read a whole HSN tax table as one number; it can't be tax on a 9,770 bill
+    text = "Grand Total 9,770.00  Total Tax 40590205.00  Sub Total 9604.28"
+    assert tax(text) == 165.72

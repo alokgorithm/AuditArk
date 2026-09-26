@@ -515,6 +515,7 @@ def extract_sub_total(sorted_lines: List[str], flat: str, numbers: List[float]) 
 
 
 def extract_total_tax(sorted_lines: List[str], flat: str, numbers: List[float]) -> Optional[float]:
+    grand = extract_grand_total(sorted_lines, flat, numbers)
     for pattern in _RE_TAX:
         matches = pattern.findall(flat)
         if matches:
@@ -522,11 +523,12 @@ def extract_total_tax(sorted_lines: List[str], flat: str, numbers: List[float]) 
                 val = m.replace(",", "").strip()
                 try:
                     num = float(val)
-                    if num > 0:
+                    # Tax is never half the bill or more; bigger values are OCR run-ons
+                    # (e.g. a whole tax table read as one number).
+                    if num > 0 and (not grand or num < grand * 0.5):
                         return round(num, 2)
                 except ValueError:
                     continue
-    grand = extract_grand_total(sorted_lines, flat, numbers)
     sub = extract_sub_total(sorted_lines, flat, numbers)
     if grand and sub:
         # Whatever total - subtotal leaves after shipping and discount is tax;
