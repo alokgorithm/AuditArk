@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import List, Optional
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
@@ -68,21 +68,21 @@ def download_pdf(
     with get_db() as conn:
         if report_type == "vendor":
             if not vendor:
-                return {"error": "vendor parameter required for vendor report"}
+                raise HTTPException(status_code=400, detail="vendor parameter required for vendor report")
             buf = generate_vendor_pdf(conn, vendor, month, year)
             filename = f"vendor_report_{vendor}.pdf"
         elif report_type == "monthly":
             if not month or not year:
-                return {"error": "month and year required for monthly report"}
+                raise HTTPException(status_code=400, detail="month and year required for monthly report")
             buf = generate_monthly_pdf(conn, month, year)
             filename = f"monthly_report_{year}_{month:02d}.pdf"
         elif report_type == "hostel":
             if not hostel_no or not month or not year:
-                return {"error": "hostel_no, month, and year required for hostel report"}
+                raise HTTPException(status_code=400, detail="hostel_no, month, and year required for hostel report")
             buf = generate_hostel_pdf(conn, hostel_no, month, year)
             filename = f"hostel_{hostel_no}_report_{year}_{month:02d}.pdf"
         else:
-            return {"error": f"Unknown report_type: {report_type}"}
+            raise HTTPException(status_code=400, detail=f"Unknown report_type: {report_type}")
 
     return StreamingResponse(
         buf,

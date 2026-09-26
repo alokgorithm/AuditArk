@@ -85,11 +85,15 @@ export default function Layout() {
               <div className="mt-8 space-y-3 w-full bg-black/10 p-4 rounded-xl">
                 <div className="flex justify-between items-center text-xs">
                   <span className="text-white/60">Type:</span>
-                  <span className="font-medium text-right ml-2 text-white">Offline Ledger System</span>
+                  <span className="font-medium text-right ml-2 text-white">Offline desktop app</span>
                 </div>
                 <div className="flex justify-between items-center text-xs">
                   <span className="text-white/60">Version:</span>
-                  <span className="font-bold text-white">v1.0</span>
+                  <span className="font-bold text-white">v{__APP_VERSION__}</span>
+                </div>
+                <div className="flex justify-between items-center text-xs">
+                  <span className="text-white/60">Your data:</span>
+                  <span className="font-medium text-right ml-2 text-white">Stays on this PC</span>
                 </div>
               </div>
             </div>
@@ -106,7 +110,7 @@ export default function Layout() {
 
               <h3 className="text-lg font-bold text-slate-800 mb-2">About Application</h3>
               <p className="text-sm text-slate-600 leading-relaxed mb-6 italic border-l-2 border-blue-200 pl-3">
-                "A privacy-first financial processing and reporting system for managing receipt data, vendor tracking, and institutional reporting."
+                "Turns bills and invoices — photos, scans and PDFs — into ledgers, vouchers and reports. Reads them offline, so nothing ever leaves your computer."
               </p>
 
               <h3 className="text-lg font-bold text-slate-800 mb-3 border-b border-slate-100 pb-2">Developer Info</h3>

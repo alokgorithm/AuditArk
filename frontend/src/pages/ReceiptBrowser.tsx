@@ -8,8 +8,7 @@ import { ImageStrip } from '../components/ImageStrip';
 import { DataTable } from '../components/DataTable';
 import { formatCurrency, formatDate } from '../utils/formatters';
 import type { Receipt } from '../types';
-import { FileSpreadsheet, FileText, Trash2, ArrowLeft, Download } from 'lucide-react';
-import { apiClient } from '../api/client';
+import { Trash2, ArrowLeft, Download } from 'lucide-react';
 import { useModal } from '../components/modal/useModal';
 import { useFieldConfig } from '../hooks/useSettings';
 import AccuracyPill from '../components/AccuracyPill';
@@ -18,9 +17,9 @@ import ExportFlowModal from '../components/ExportFlowModal';
 
 const COLUMN_META: Record<string, { header: string; sortable?: boolean; render?: (r: Receipt) => React.ReactNode }> = {
   date: { header: 'Date', sortable: true, render: (r) => formatDate(r.date) },
-  vendor: { 
-    header: 'Vendor', 
-    sortable: true, 
+  vendor: {
+    header: 'Vendor',
+    sortable: true,
     render: (r) => (
       <div className="flex items-center gap-2">
         <span className="font-medium text-slate-800">{r.vendor || 'Unknown'}</span>
@@ -123,36 +122,6 @@ export default function ReceiptBrowser() {
     });
   };
 
-  const handleExport = async (type: 'excel' | 'pdf') => {
-    try {
-      const endpoint = type === 'excel' ? '/api/export/excel' : '/api/export/pdf';
-      const params: Record<string, unknown> = { ...filters };
-      if (type === 'pdf') {
-        params.report_type = filters.vendor ? 'vendor' : 'monthly';
-      }
-      
-      const response = await apiClient.get(endpoint, { 
-        params, 
-        responseType: 'blob' 
-      });
-      const url = window.URL.createObjectURL(new Blob([response.data]));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `receipts_export.${type === 'excel' ? 'xlsx' : 'pdf'}`);
-      document.body.appendChild(link);
-      link.click();
-      link.parentNode?.removeChild(link);
-    } catch {
-      openConfirm({
-        title: 'Export failed',
-        message: `Failed to export ${type}.`,
-        confirmText: 'Close',
-        cancelText: 'Close',
-        onConfirm: () => {},
-      });
-    }
-  };
-
   const FIELD_TO_COLUMN_MAP: Record<string, string> = {
     vendor_name: 'vendor',
     invoice_number: 'invoice_no',
@@ -186,15 +155,15 @@ export default function ReceiptBrowser() {
 
   const tableColumns = useMemo(() => {
     if (!fieldConfig?.active_fields) return DEFAULT_TABLE_COLUMNS;
-    
+
     // Dynamically derive visible table columns from OCR active fields (system settings credentials)
     const cols = fieldConfig.active_fields.map(f => FIELD_TO_COLUMN_MAP[f] || f);
-    
+
     // Always append 'status' at the end of the table if not present
     if (!cols.includes('status')) {
       cols.push('status');
     }
-    
+
     return cols;
   }, [fieldConfig?.active_fields]);
 
@@ -257,31 +226,17 @@ export default function ReceiptBrowser() {
         </div>
       </div>
 
-      <FilterBar 
-        filters={filters} 
-        onChange={setFilters} 
+      <FilterBar
+        filters={filters}
+        onChange={setFilters}
         onClear={() => setFilters(batchIdParam ? { batch_id: Number(batchIdParam) } : {})}
       >
-        <button 
+        <button
           onClick={() => setIsExportModalOpen(true)}
           className="flex items-center space-x-2 text-sm bg-[#1F4E79] text-white hover:bg-[#163b5c] px-4 py-2 rounded-lg font-bold transition-all shadow-sm hover:shadow-md hover:scale-[1.02] active:scale-[0.98] border border-transparent"
         >
           <Download size={16} />
-          <span>Customized Export</span>
-        </button>
-        <button 
-          onClick={() => handleExport('excel')}
-          className="flex items-center space-x-2 text-sm bg-emerald-50 text-emerald-700 hover:bg-emerald-100 px-4 py-2 rounded-lg font-medium transition-colors border border-emerald-200"
-        >
-          <FileSpreadsheet size={16} />
-          <span>Legacy Excel</span>
-        </button>
-        <button 
-          onClick={() => handleExport('pdf')}
-          className="flex items-center space-x-2 text-sm bg-red-50 text-red-700 hover:bg-red-100 px-4 py-2 rounded-lg font-medium transition-colors border border-red-200"
-        >
-          <FileText size={16} />
-          <span>Legacy PDF</span>
+          <span>Export</span>
         </button>
       </FilterBar>
 
@@ -309,9 +264,9 @@ export default function ReceiptBrowser() {
           )}
         </div>
         <div className="flex-1 overflow-auto rounded-xl">
-          <DataTable 
-            data={data?.receipts || []} 
-            columns={columns} 
+          <DataTable
+            data={data?.receipts || []}
+            columns={columns}
             onRowClick={(row) => navigate(`/receipts/${row.id}`)}
             isLoading={isLoading}
           />
