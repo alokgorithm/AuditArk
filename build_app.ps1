@@ -42,7 +42,20 @@ if ($LASTEXITCODE -ne 0) {
 
 # ── Step 3: Build Tauri app ──
 Write-Host "[3/3] Building Tauri desktop app..." -ForegroundColor Yellow
-bun run tauri build
+# Update packages are signed with the key from `tauri signer generate` (kept outside the repo).
+# Without it the installer is still built, just without the files the auto-updater needs.
+$updaterKey = "$env:USERPROFILE\.auditark\tauri_updater.key"
+$updaterPassword = "$env:USERPROFILE\.auditark\tauri_updater.password"
+if ((Test-Path $updaterKey) -and (Test-Path $updaterPassword)) {
+    # The key needs a non-empty password: PowerShell cannot set an empty environment
+    # variable, and without one the signer waits at a hidden prompt forever.
+    $env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content $updaterKey -Raw).Trim()
+    $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = (Get-Content $updaterPassword -Raw).Trim()
+    bun run tauri build
+} else {
+    Write-Host "No updater key at $updaterKey - building without update signatures." -ForegroundColor Yellow
+    bun run tauri build --config '{\"bundle\":{\"createUpdaterArtifacts\":false}}'
+}
 if ($LASTEXITCODE -ne 0) {
     Write-Host "FAILED: Tauri build failed!" -ForegroundColor Red
     exit 1

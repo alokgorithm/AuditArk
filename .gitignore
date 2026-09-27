@@ -58,3 +58,5 @@ scratch/
 generate_ppt.py
 # License signing keys must never be committed
 *.pem
+release/
+*.key

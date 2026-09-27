@@ -26,7 +26,9 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -42,6 +44,18 @@
         "installMode": "currentUser",
         "displayLanguageSelector": false,
         "installerHooks": "../src-tauri/installer-hooks.nsh"
+      }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDVFRUM3RkRGQUI1RTg2QjUKUldTMWhsNnIzMy9zWHJ3WjdKQVBZM1NuaUpzNkxnWEZ1eGl0SnN4T3JnQnhvK2MrVklBNHJnM1IK",
+      "endpoints": [
+        "https://github.com/alokgorithm/auditark-releases/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
       }
     }
   }

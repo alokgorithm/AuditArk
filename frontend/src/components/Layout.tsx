@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { Outlet, NavLink } from 'react-router-dom';
 import { LayoutDashboard, Folder, Receipt, Users, BarChart3, Download, X, Globe, Mail, User, Settings, FileStack, KeyRound } from 'lucide-react';
 import { useLicense } from '../hooks/useLicense';
+import UpdateProvider from '../updates/UpdateProvider';
+import UpdateBanner from '../updates/UpdateBanner';
 import devPhoto from '../assets/dev_photo_no_bg.png';
 import appLogo from '../assets/app_logo.png';
 
@@ -20,6 +22,7 @@ export default function Layout() {
   ];
 
   return (
+    <UpdateProvider>
     <div className="flex h-screen bg-slate-50 overflow-hidden text-slate-800">
       {/* Sidebar */}
       <aside className="w-64 bg-[#1F4E79] text-white flex flex-col shrink-0 shadow-lg">
@@ -84,9 +87,12 @@ export default function Layout() {
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 overflow-auto bg-white m-4 rounded-xl shadow-sm border border-slate-200 flex flex-col">
-        <Outlet />
-      </main>
+      <div className="flex-1 flex flex-col min-w-0">
+        <UpdateBanner />
+        <main className="flex-1 overflow-auto bg-white m-4 rounded-xl shadow-sm border border-slate-200 flex flex-col">
+          <Outlet />
+        </main>
+      </div>
 
       {/* About Modal */}
       {isAboutOpen && (
@@ -173,5 +179,6 @@ export default function Layout() {
         </div>
       )}
     </div>
+    </UpdateProvider>
   );
 }
