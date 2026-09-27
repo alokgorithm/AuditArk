@@ -100,6 +100,12 @@ def cmd_setup_repo(_args):
         return
     _gh("repo", "create", REPO, "--public",
         "--description", "AuditArk installers and update feed (no source code)")
+    # GitHub refuses releases on an empty repository, so give it a README.
+    import base64
+    readme = ("# AuditArk releases\n\nInstallers and the update feed for AuditArk. "
+              "Download the latest installer from Releases. This repository contains no source code.\n")
+    _gh("api", "-X", "PUT", f"repos/{REPO}/contents/README.md", "-f", "message=Add README",
+        "-f", f"content={base64.b64encode(readme.encode()).decode()}")
     print(f"Created https://github.com/{REPO}")
 
 
