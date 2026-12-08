@@ -4,6 +4,7 @@ import { LayoutDashboard, Folder, Receipt, Users, BarChart3, Download, X, Globe,
 import { useLicense } from '../hooks/useLicense';
 import UpdateProvider from '../updates/UpdateProvider';
 import UpdateBanner from '../updates/UpdateBanner';
+import BackendMonitor from './BackendMonitor';
 import devPhoto from '../assets/dev_photo_no_bg.png';
 import appLogo from '../assets/app_logo.png';
 
@@ -89,6 +90,7 @@ export default function Layout() {
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
         <UpdateBanner />
+        <BackendMonitor />
         <main className="flex-1 overflow-auto bg-white m-4 rounded-xl shadow-sm border border-slate-200 flex flex-col">
           <Outlet />
         </main>

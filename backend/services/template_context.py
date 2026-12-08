@@ -25,8 +25,14 @@ def build_export_context(
     
     # 1. Basic aggregates
     total_receipts = len(receipts)
-    total_amount = sum(float(r.get("grand_total") or 0.0) for r in receipts)
-    total_tax = sum(float(r.get("total_tax") or 0.0) for r in receipts)
+    total_amount = sum(
+        float(r.get("total") if r.get("total") is not None else (r.get("grand_total") or 0.0))
+        for r in receipts
+    )
+    total_tax = sum(
+        float(r.get("tax") if r.get("tax") is not None else (r.get("total_tax") or 0.0))
+        for r in receipts
+    )
     
     # 2. Today's date
     current_date = datetime.now().strftime("%d-%b-%Y")

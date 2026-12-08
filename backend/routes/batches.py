@@ -2,14 +2,25 @@
 
 import json
 import shutil
+import sys
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form
+from fastapi.concurrency import run_in_threadpool
+from pydantic import ValidationError
 
 from config import DATA_DIR
 from database.connection import get_db
 from models.schemas import BatchCreate, BatchResponse
-from services.upload_service import process_uploaded_files, save_image, safe_filename
+from services.upload_service import (
+    MAX_UPLOAD_IMAGE_BYTES,
+    MAX_UPLOAD_PDF_BYTES,
+    MAX_UPLOAD_ZIP_BYTES,
+    process_uploaded_files,
+    read_upload_limited,
+    safe_filename,
+    save_image,
+)
 from services.receipt_service import insert_receipt, compute_image_hash, check_duplicate
 
 router = APIRouter(prefix="/api/batches", tags=["batches"])
@@ -32,7 +43,14 @@ def list_batches():
             # Ensure staging_count is in the dict
             if "staging_count" not in d:
                 d["staging_count"] = 0
-            result.append(d)
+            if d.get("receipt_count") is None:
+                d["receipt_count"] = 0
+            # Skip a malformed row rather than failing the whole list (which
+            # made the app look empty).
+            try:
+                result.append(BatchResponse.model_validate(d))
+            except ValidationError as e:
+                print(f"Skipping malformed batch id={d.get('id')}: {e}", file=sys.stderr)
         return result
 
 
@@ -49,6 +67,15 @@ def create_batch(batch: BatchCreate):
         return dict(row)
 
 
+def _run_upload(batch_id: int, file_data: list[tuple[str, bytes]]) -> dict:
+    """Blocking part of an upload. The connection must be opened in this thread."""
+    with get_db() as conn:
+        batch = conn.execute("SELECT * FROM batches WHERE id = ?", (batch_id,)).fetchone()
+        if not batch:
+            raise HTTPException(status_code=404, detail="Batch not found")
+        return process_uploaded_files(conn, batch_id, file_data)
+
+
 @router.post("/{batch_id}/upload")
 async def upload_files(batch_id: int, files: list[UploadFile] = File(...)):
     """Upload receipt files to a batch.
@@ -59,17 +86,17 @@ async def upload_files(batch_id: int, files: list[UploadFile] = File(...)):
     - ZIP files (.zip) — images extracted, OCR runs on each
     - CSV files (.csv) — OCR output imported directly (no OCR needed)
     """
-    with get_db() as conn:
-        batch = conn.execute("SELECT * FROM batches WHERE id = ?", (batch_id,)).fetchone()
-        if not batch:
-            raise HTTPException(status_code=404, detail="Batch not found")
+    # Reading the upload is async; OCR + DB work is blocking, so it runs in a
+    # worker thread. Running it on the event loop froze every other request
+    # (health checks, dashboard queries) until the whole batch finished.
+    file_data = []
+    for f in files:
+        fname = f.filename or "unknown"
+        limit = MAX_UPLOAD_ZIP_BYTES if fname.lower().endswith(".zip") else MAX_UPLOAD_PDF_BYTES
+        content = await read_upload_limited(f, limit, fname)
+        file_data.append((fname, content))
 
-        file_data = []
-        for f in files:
-            content = await f.read()
-            file_data.append((f.filename or "unknown", content))
-
-        result = process_uploaded_files(conn, batch_id, file_data)
+    result = await run_in_threadpool(_run_upload, batch_id, file_data)
 
     total = result["images"] + result["csv_receipts"] + result["zip_images"]
     return {
@@ -96,20 +123,31 @@ async def push_batch(
     - receipts_json: JSON array of receipt objects (each with a `filename` key)
     - files: corresponding image files
     """
-    receipts = json.loads(receipts_json)
+    try:
+        receipts = json.loads(receipts_json)
+    except (json.JSONDecodeError, TypeError) as e:
+        raise HTTPException(status_code=400, detail=f"Invalid receipts JSON: {e}")
+    if not isinstance(receipts, list):
+        raise HTTPException(status_code=400, detail="receipts_json must be a JSON array")
 
+    # Map uploaded files by filename for lookup (async read), then do the
+    # blocking disk + DB work in a worker thread so the event loop stays free.
+    file_contents: dict[str, bytes] = {}
+    for f in files:
+        fname = f.filename or "unknown"
+        file_contents[fname] = await read_upload_limited(f, MAX_UPLOAD_IMAGE_BYTES, fname)
+
+    return await run_in_threadpool(_run_push, batch_id, receipts, file_contents)
+
+
+def _run_push(batch_id: int, receipts: list, file_contents: dict[str, bytes]) -> dict:
+    """Blocking part of a push. The connection must be opened in this thread."""
     with get_db() as conn:
         batch = conn.execute(
             "SELECT * FROM batches WHERE id = ?", (batch_id,)
         ).fetchone()
         if not batch:
             raise HTTPException(status_code=404, detail="Batch not found")
-
-        # Map uploaded files by filename for lookup
-        file_contents: dict[str, bytes] = {}
-        for f in files:
-            content = await f.read()
-            file_contents[f.filename or "unknown"] = content
 
         inserted = 0
         duplicates = []
@@ -196,6 +234,8 @@ async def push_batch(
             insert_receipt(conn, receipt_data)
             inserted += 1
 
+        conn.execute("DELETE FROM staging_receipts WHERE batch_id = ?", (batch_id,))
+
         return {
             "batch_id": batch_id,
             "inserted": inserted,
@@ -219,7 +259,6 @@ def delete_batch(batch_id: int):
 
         # Delete the batch record
         conn.execute("DELETE FROM batches WHERE id = ?", (batch_id,))
-        conn.commit()
 
     # Clean up temporary images in data/staging/{batch_id}/
     staging_batch_dir = STAGING_DIR / str(batch_id)

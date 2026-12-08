@@ -12,6 +12,7 @@ from datetime import datetime
 
 from config import BRAND_DIR
 from services import report_engine
+from services.export_safety import sanitize_spreadsheet_cell, xml_escape
 from services.voucher_service import format_inr
 
 MONTHS = ["", "January", "February", "March", "April", "May", "June",
@@ -201,13 +202,13 @@ def render_pdf(doc: ReportDoc) -> io.BytesIO:
             if c in sec.money_cols and isinstance(v, (int, float)):
                 return format_inr(v)
             return "" if v is None else str(v)
-        body = [[Paragraph(h, head) for h in sec.headers]]
+        body = [[Paragraph(xml_escape(h), head) for h in sec.headers]]
         rows = sec.rows or [["No bills for this selection"] + [""] * (len(sec.headers) - 1)]
-        body += [[Paragraph(fmt(v, c), cell) for c, v in enumerate(r)] for r in rows]
+        body += [[Paragraph(xml_escape(fmt(v, c)), cell) for c, v in enumerate(r)] for r in rows]
         has_total = bool(sec.rows and sec.total_cols)
         if has_total:
             bold = ParagraphStyle("b", parent=cell, fontName="Helvetica-Bold")
-            body.append([Paragraph(fmt(v, c), bold) for c, v in enumerate(_totals(sec))])
+            body.append([Paragraph(xml_escape(fmt(v, c)), bold) for c, v in enumerate(_totals(sec))])
         rel = sec.widths or [2.2] + [1] * (len(sec.headers) - 1)
         t = Table(body, colWidths=[width * w / sum(rel) for w in rel], repeatRows=1)
         style = [("BACKGROUND", (0, 0), (-1, 0), navy), ("GRID", (0, 0), (-1, -1), 0.4, line),
@@ -230,7 +231,7 @@ def render_pdf(doc: ReportDoc) -> io.BytesIO:
     pdf = SimpleDocTemplate(buf, pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm, topMargin=14 * mm,
                             bottomMargin=18 * mm, title=doc.title, author="AuditArk")
     story = []
-    heading = [Paragraph(doc.title, title), Spacer(1, 2), Paragraph(doc.subtitle, subtitle)]
+    heading = [Paragraph(xml_escape(doc.title), title), Spacer(1, 2), Paragraph(xml_escape(doc.subtitle), subtitle)]
     if mark.is_file():
         from reportlab.platypus import Image
         logo = Image(str(mark), width=13 * mm, height=13 * mm)
@@ -244,7 +245,7 @@ def render_pdf(doc: ReportDoc) -> io.BytesIO:
     if doc.summary:
         chip = ParagraphStyle("chip", parent=cell, fontSize=8, textColor=colors.HexColor("#475569"))
         val = ParagraphStyle("val", parent=cell, fontName="Helvetica-Bold", fontSize=12, textColor=navy, leading=15)
-        cells = [[Paragraph(k, chip), Paragraph(v, val)] for k, v in doc.summary]
+        cells = [[Paragraph(xml_escape(k), chip), Paragraph(xml_escape(v), val)] for k, v in doc.summary]
         s = Table([cells], colWidths=[width / len(cells)] * len(cells))
         s.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.4, line), ("INNERGRID", (0, 0), (-1, -1), 0.4, line),
                                ("BACKGROUND", (0, 0), (-1, -1), zebra), ("TOPPADDING", (0, 0), (-1, -1), 5),
@@ -252,7 +253,7 @@ def render_pdf(doc: ReportDoc) -> io.BytesIO:
         story += [s, Spacer(1, 5 * mm)]
 
     for sec in doc.sections:
-        story += [KeepTogether([Paragraph(sec.heading, h2), table(sec)]), Spacer(1, 5 * mm)]
+        story += [KeepTogether([Paragraph(xml_escape(sec.heading), h2), table(sec)]), Spacer(1, 5 * mm)]
 
     if doc.signature:
         col = width * 0.36
@@ -284,31 +285,31 @@ def render_excel(doc: ReportDoc) -> io.BytesIO:
     ws.title = "Report"
     ncols = max(len(s.headers) for s in doc.sections)
 
-    ws.append([doc.title])
+    ws.append([sanitize_spreadsheet_cell(doc.title)])
     ws["A1"].font = Font(bold=True, size=14, color=navy)
-    ws.append([doc.subtitle])
+    ws.append([sanitize_spreadsheet_cell(doc.subtitle)])
     ws["A2"].font = Font(size=9, color="64748B")
     for r in (1, 2):
         ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=ncols)
     ws.append([])
     if doc.summary:
         for k, v in doc.summary:
-            ws.append([k, v])
+            ws.append([sanitize_spreadsheet_cell(k), sanitize_spreadsheet_cell(v)])
             ws.cell(ws.max_row, 1).font = Font(color="475569")
             ws.cell(ws.max_row, 2).font = Font(bold=True, color=navy)
         ws.append([])
 
     for sec in doc.sections:
-        ws.append([sec.heading])
+        ws.append([sanitize_spreadsheet_cell(sec.heading)])
         ws.cell(ws.max_row, 1).font = Font(bold=True, size=11, color=navy)
-        ws.append(sec.headers)
+        ws.append([sanitize_spreadsheet_cell(h) for h in sec.headers])
         head_row = ws.max_row
         for c in range(1, len(sec.headers) + 1):
             h = ws.cell(head_row, c)
             h.font, h.fill, h.border = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor=navy), box
             h.alignment = Alignment(vertical="center", wrap_text=True)
         for i, row in enumerate(sec.rows):
-            ws.append(row)
+            ws.append([sanitize_spreadsheet_cell(val) for val in row])
             for c in range(1, len(sec.headers) + 1):
                 x = ws.cell(ws.max_row, c)
                 x.border = box

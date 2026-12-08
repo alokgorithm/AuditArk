@@ -1,16 +1,19 @@
 """OCR scanning endpoint — accepts a single image or PDF, returns extracted fields."""
 
 import base64
+import io
 import re
-import shutil
 import tempfile
 from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, File, UploadFile, HTTPException
+from fastapi.concurrency import run_in_threadpool
 
+from config import IMAGE_EXTENSIONS
 from services.ocr_service import process_receipt_image, process_receipt_pdf
 from services.pdf_service import PdfError
+from services.upload_service import MAX_UPLOAD_IMAGE_BYTES, read_upload_limited
 
 router = APIRouter(prefix="/api/ocr", tags=["ocr"])
 
@@ -28,11 +31,10 @@ def _normalize_date_for_input(raw_date: str) -> str:
     if not raw_date:
         return ""
 
-    # Clean up OCR noise: collapse whitespace, strip commas between day and year
+    # Clean up OCR noise: strip stray month colons ("October: 21, 2015"), commas, extra whitespace
     text = str(raw_date).strip()
-    # Remove stray commas inside date (e.g. "May 21, 2026" → "May 21 2026")
+    text = re.sub(r"([A-Za-z]+):\s*(\d)", r"\1 \2", text)
     text = text.replace(",", " ")
-    # Collapse multiple spaces
     text = " ".join(text.split())
     if not text:
         return ""
@@ -128,25 +130,32 @@ async def scan_receipt(file: UploadFile = File(...)):
 
     extra = {}
     if is_pdf:
-        data = await file.read()
-        if len(data) > MAX_PDF_BYTES:
-            raise HTTPException(status_code=413, detail="PDF is larger than 25 MB")
+        data = await read_upload_limited(file, MAX_PDF_BYTES, "PDF")
         try:
-            fields, preview_png, source = process_receipt_pdf(data)
+            # OCR is blocking: run it off the event loop so other requests keep working.
+            fields, preview_png, source = await run_in_threadpool(process_receipt_pdf, data)
         except PdfError as e:
             raise HTTPException(status_code=400, detail=str(e))
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"PDF processing failed: {str(e)}")
         extra = {"source": source, "preview_png": base64.b64encode(preview_png).decode("ascii")}
     else:
-        # Write to a temp file for the OCR engine (needs a file path)
-        suffix = Path(file.filename or "img.jpg").suffix or ".jpg"
+        img_data = await read_upload_limited(file, MAX_UPLOAD_IMAGE_BYTES, "Image")
+        try:
+            from PIL import Image
+            with Image.open(io.BytesIO(img_data)) as img:
+                img.verify()
+        except Exception:
+            raise HTTPException(status_code=400, detail="Uploaded file is not a valid image")
+
+        raw_suffix = Path(file.filename or "img.jpg").suffix.lower()
+        suffix = raw_suffix if raw_suffix in IMAGE_EXTENSIONS else ".jpg"
         with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-            shutil.copyfileobj(file.file, tmp)
+            tmp.write(img_data)
             tmp_path = tmp.name
 
         try:
-            fields = process_receipt_image(tmp_path)
+            fields = await run_in_threadpool(process_receipt_image, tmp_path)
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"OCR failed: {str(e)}")
         finally:

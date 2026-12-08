@@ -97,7 +97,6 @@ def _set(conn, key, value):
     else:
         conn.execute("INSERT INTO user_settings (key, value) VALUES (?, ?) "
                      "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
-    conn.commit()
 
 
 def _today(conn, today: date | None) -> tuple[date, bool]:

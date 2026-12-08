@@ -79,7 +79,6 @@ def create_template(conn, data: Dict[str, Any]) -> Dict[str, Any]:
             data.get("source_file"),
         )
     )
-    conn.commit()
     return get_template(conn, cursor.lastrowid)
 
 def update_template(conn, template_id: int, data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -130,7 +129,6 @@ def update_template(conn, template_id: int, data: Dict[str, Any]) -> Optional[Di
 
     query = f"UPDATE export_templates SET {', '.join(fields)} WHERE id = ?"
     conn.execute(query, tuple(values))
-    conn.commit()
     return get_template(conn, template_id)
 
 def delete_template(conn, template_id: int) -> bool:
@@ -150,7 +148,6 @@ def delete_template(conn, template_id: int) -> bool:
         if next_tpl:
             conn.execute("UPDATE export_templates SET is_default = 1 WHERE id = ?", (next_tpl[0],))
 
-    conn.commit()
     return True
 
 def duplicate_template(conn, template_id: int) -> Optional[Dict[str, Any]]:
@@ -170,7 +167,6 @@ def set_default_template(conn, template_id: int) -> Optional[Dict[str, Any]]:
     """Set a template as default, unsetting all others."""
     conn.execute("UPDATE export_templates SET is_default = 0")
     conn.execute("UPDATE export_templates SET is_default = 1 WHERE id = ?", (template_id,))
-    conn.commit()
     return get_template(conn, template_id)
 
 def get_default_template(conn) -> Optional[Dict[str, Any]]:

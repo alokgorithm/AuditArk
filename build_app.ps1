@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
 if (-not $root) { $root = (Get-Location).Path }
 
@@ -13,12 +13,15 @@ $env:PATH = "$env:USERPROFILE\.bun\bin;$env:USERPROFILE\.cargo\bin;$env:PATH"
 
 # ── Step 1: Build Python backend with PyInstaller ──
 Write-Host "[1/3] Building Python backend..." -ForegroundColor Yellow
+$venvPython = Join-Path $root ".venv\Scripts\python.exe"
+$pythonExe = if (Test-Path $venvPython) { $venvPython } else { "python" }
+Write-Host "Using Python: $pythonExe" -ForegroundColor Gray
 Set-Location "$root\backend"
 
 # No 2>&1 here: in Windows PowerShell 5.1 with ErrorActionPreference=Stop, redirected
 # stderr from a native command (e.g. pip's upgrade notice) aborts the script.
-python -m pip install pyinstaller --quiet --disable-pip-version-check | Out-Null
-python build_backend.py
+& $pythonExe -m pip install pyinstaller --quiet --disable-pip-version-check | Out-Null
+& $pythonExe build_backend.py
 if ($LASTEXITCODE -ne 0) {
     Write-Host "FAILED: Backend build failed!" -ForegroundColor Red
     exit 1

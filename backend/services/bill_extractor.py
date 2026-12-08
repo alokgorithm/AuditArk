@@ -17,6 +17,7 @@ Features:
 import os
 import re
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import List, Dict, Optional, Callable, Any, Tuple
@@ -27,39 +28,43 @@ import numpy as np
 
 # Lazy-loaded globals
 _ENGINE = None
-MAX_IMAGE_DIM = 1200
+_ENGINE_LOCK = threading.RLock()
+MIN_IMAGE_DIM = 1280
+MAX_IMAGE_DIM = 1600
+
+
+def _configure_doctr_cache() -> None:
+    """Use bundled offline Baseline DocTR checkpoints when available."""
+    if os.environ.get("DOCTR_CACHE_DIR"):
+        return
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    bundled = base / "assets" / "doctr_cache"
+    models_dir = bundled / "models"
+    if (
+        (models_dir / "db_mobilenet_v3_large-21748dd0.pt").is_file()
+        and (models_dir / "crnn_vgg16_bn-0417f351.pt").is_file()
+    ):
+        os.environ["DOCTR_CACHE_DIR"] = str(bundled)
 
 
 def get_engine():
-    """Lazy-load OCR engine once."""
+    """Lazy-load Baseline DocTR engine once (db_mobilenet_v3_large + crnn_vgg16_bn)."""
     global _ENGINE
-    if _ENGINE is None:
-        # Ensure onnxruntime DLLs are findable in PyInstaller bundles
-        if sys.platform == "win32" and getattr(sys, "frozen", False):
-            meipass = getattr(sys, "_MEIPASS", "")
-            ort_capi = os.path.join(meipass, "onnxruntime", "capi")
-            if os.path.isdir(ort_capi):
-                try:
-                    os.add_dll_directory(ort_capi)
-                except OSError:
-                    pass
-                os.environ["PATH"] = ort_capi + os.pathsep + os.environ.get("PATH", "")
-
-        try:
-            from rapidocr import RapidOCR
-            _ENGINE = RapidOCR(
-                params={
-                    "Global.log_level": "warning",
-                    "Det.limit_side_len": 640,
-                    "Det.drop_score": 0.3,
-                    "Cls.model_dir": "",
-                }
-            )
-        except Exception:
-            import traceback
-            traceback.print_exc()
-            raise
-    return _ENGINE
+    with _ENGINE_LOCK:
+        if _ENGINE is None:
+            _configure_doctr_cache()
+            try:
+                from doctr.models import ocr_predictor
+                _ENGINE = ocr_predictor(
+                    det_arch="db_mobilenet_v3_large",
+                    reco_arch="crnn_vgg16_bn",
+                    pretrained=True,
+                )
+            except Exception:
+                import traceback
+                traceback.print_exc()
+                raise
+        return _ENGINE
 
 
 # ============================================================
@@ -71,31 +76,33 @@ _RE_CLEAN_ENTITIES = re.compile(r"&\w+;")
 _RE_MULTI_SPACE = re.compile(r"\s+")
 
 _RE_NOISE_WORDS = re.compile(
-    r"(tax\s*invoice|e-?invoice|original|duplicate|copy|invoice|receipt|"
+    r"\b(?:tax\s*invoice|e-?invoice|original|duplicate|copy|invoice|receipt|"
     r"statement|bill|sample|qr\s*code|scan\s*to|pay|download\s*app|survey\s*code|"
-    r"for\s*a\s*chance\s*to\s*win|mobile\s*ordering|terms\s*of|conditions|"
+    r"for\s*a\s*chance\s*to\s*win|mobile\s*ordering|terms\s*(?:&|and|of)?\s*conditions?|"
     r"authorised\s*signatory|computer\s*generated|gstin|hsn|sac|ack\s*no|irn|"
-    r"eway\s*bill|fssai|lic\s*no|cin\s*no|urn)",
+    r"eway\s*bill|fssai|lic\s*no|cin\s*no|urn|thank\s*you|powered\s*by|"
+    r"description\s+of\s+(?:service|goods|product)|slogan\s*here|your\s*logo|bank\s*details|payment\s*(?:details|method|options?)|"
+    r"customer\s*details|credit\s*card|expiry\s*date)\b",
     re.I,
 )
 
 _RE_ADDRESS_INDICATORS = re.compile(
-    r"(road|street|avenue|lane|nagar|colony|sector|phase|"
+    r"\b(?:address|road|street|avenue|lane|drive|blvd|boulevard|nagar|colony|sector|phase|"
     r"tel|phone|mobile|mob|email|e-mail|www|http|fax|"
-    r"city|state|country|pin\s*code|zip|postal|"
+    r"city|state|country|pin\s*code|zip\s*code|zip|postal(?:\s*code)?|"
     r"bangalore|mumbai|delhi|chennai|kolkata|pune|hyderabad|"
     r"karnataka|maharashtra|tamil\s*nadu|uttar\s*pradesh|gujarat|"
     r"india|usa|uk|canada|australia|"
     r"floor|tower|building|suite|room|block|plot|"
-    r"near|beside|above|below|opposite|behind)",
+    r"near|beside|above|below|opposite|behind)\b|[A-Z]{2}\s+\d{5}(?:-\d{4})?\b",
     re.I,
 )
 
 _RE_JUNK_ONLY = re.compile(r"^\d+$|^[^a-zA-Z0-9]+$|^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}$")
 
 _COMPANY_SUFFIXES = re.compile(
-    r"(hardwares?|enterprises|industries|limited|ltd|inc|corp|corporation|"
-    r"company|co\.?|llc|plc|group|holdings|associates|sons|brothers|"
+    r"(?:\b|(?<=[a-z]))(?:hardwares?|enterprises|industries|limited|ltd|inc|corp|corporation|"
+    r"company|co|llc|plc|group|holdings|associates|sons|brothers|"
     r"cafe|restaurant|hotel|bakery|bistro|diner|"
     r"institute|academy|college|university|school|"
     r"hospital|clinic|pharma|medical|healthcare|"
@@ -108,7 +115,7 @@ _COMPANY_SUFFIXES = re.compile(
     r"electricals|electronics|appliances|furniture|"
     r"plaza|complex|centre|center|hub|zone|park|"
     r"agencies|agency|services|traders|trading|exports|imports|"
-    r"works|foundry|mills|factory|plant)",
+    r"works|foundry|mills|factory|plant)\b\.?",
     re.I,
 )
 
@@ -121,7 +128,7 @@ _INVOICE_PATTERNS = [
     re.compile(r"(BILL[_-]?\d{6,12})", re.I),
     re.compile(r"(REC[_-]?\d{6,12})", re.I),
     re.compile(r"(ORD[_-]?\d{6,12})", re.I),
-    re.compile(r"(?:Invoice|Inv|Bill|Receipt)\s*(?:No|Number|#|Num)\.?\s*:?\s*([A-Z0-9/_-]{3,20})", re.I),
+    re.compile(r"(?:Invoice|Inv|Bill|Receipt)\s*(?:No\.?|Number|#|Num|N[o°])\s*[:|\[\]\s]*([A-Z0-9/_-]{3,20})", re.I),
     re.compile(r"Invoice\s*#\s*([A-Z0-9/_-]{3,20})", re.I),
     re.compile(r"Receipt\s*Number\s*:?\s*(\d+)", re.I),
     re.compile(r"No\.?\s*[:#]?\s*([A-Z0-9]{6,20})", re.I),
@@ -141,10 +148,10 @@ _DATE_PATTERNS = [
     re.compile(r"(\d{1,2}\s*[-/.]\s*\d{1,2}\s*[-/.]\s*\d{4})"),
     # DD/MMM/YYYY, DD-MMM-YYYY, DD MMM YYYY (month abbreviation)
     re.compile(r"(\d{1,2}\s*[-/.]?\s*(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s*[-/.,]?\s*\d{2,4})", re.I),
-    # MMM DD, YYYY or MMM DD YYYY (US format with month name first, optional comma)
-    re.compile(r"((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s*[-/.]?\s*\d{1,2}\s*[,/.\-]?\s*\d{4})", re.I),
-    # Full month name: January 21, 2026
-    re.compile(r"((?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2}\s*,?\s*\d{4})", re.I),
+    # Full month name: January 21, 2026 / October: 21, 2015
+    re.compile(r"((?:January|February|March|April|May|June|July|August|September|October|November|December)\s*[:.,]?\s*\d{1,2}\s*,?\s*\d{4})", re.I),
+    # MMM DD, YYYY or MMM DD YYYY (US format with month name first, optional comma/colon)
+    re.compile(r"((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s*[:\-/.]?\s*\d{1,2}\s*[,/.\-]?\s*\d{4})", re.I),
     # DD Month YYYY (full month name)
     re.compile(r"(\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s*,?\s*\d{4})", re.I),
     # YYYY-MM-DD (ISO format)
@@ -154,9 +161,9 @@ _DATE_PATTERNS = [
     # DD MM YYYY (space-separated — common OCR artifact)
     re.compile(r"(\d{1,2}\s+\d{1,2}\s+\d{4})"),
     # Labeled: Date: DD/MM/YYYY
-    re.compile(r"(?:Dated?|Date|Invoice\s*Date|Bill\s*Date)\s*:?\s*(\d{1,2}\s*[-/.]\s*\d{1,2}\s*[-/.]\s*\d{2,4})", re.I),
+    re.compile(r"(?:Dated?|Date|Invoice\s*Date|Bill\s*Date)\s*[:.]?\s*(\d{1,2}\s*[-/.]\s*\d{1,2}\s*[-/.]\s*\d{2,4})", re.I),
     # Labeled: Date: DD MMM YYYY
-    re.compile(r"(?:Dated?|Date)\s*:?\s*(\d{1,2}\s*[-/.]?\s*(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s*[-/.,]?\s*\d{2,4})", re.I),
+    re.compile(r"(?:Dated?|Date)\s*[:.]?\s*(\d{1,2}\s*[-/.]?\s*(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s*[-/.,]?\s*\d{2,4})", re.I),
 ]
 
 # --- GSTIN / PAN ---
@@ -165,39 +172,44 @@ _RE_GSTIN_LABEL = re.compile(r"GSTIN[/\\]?UIN\s*:?\s*(\d{2}[A-Z]{5}\d{4}[A-Z]\d[
 _RE_PAN = re.compile(r"([A-Z]{5}\d{4}[A-Z])")
 
 # --- Amount Patterns ---
+# Currency prefix before an amount: handles ₹, $, £, €, ¥, R (ZAR), Rs., and ISO codes without consuming trailing digits
+_AMT_PREFIX = r"(?:\s*:\s*|\s+)*(?:(?:Rs\.?|INR|USD|EUR|GBP|ZAR|CAD|AUD|SGD|NZD|AED|SAR|MYR|JPY|CHF|RM|[₹$£€¥R])\s*)?"
+_AMT_NUM = r"(?<![\d.,])(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)(?![\d,])"
+_PCT_OPT = r"(?:\s*\(?\s*\d+(?:\.\d+)?\s*%\s*\)?)?"
+
 _RE_GRAND_TOTAL = [
-    re.compile(r"Grand\s*Total\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I),
-    re.compile(r"Amount\s*(?:Due|Paid|Payable)\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I),
-    # (?<![A-Za-z]) stops "Total" matching inside "SUBTOTAL"; (?!\s*(?:Tax|GST|...)) skips tax totals.
-    re.compile(r"(?<![A-Za-z])Total\s*(?:Due|Payable|Amount|Invoice)?(?!\s*(?:Tax|GST|VAT|Before))\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I),
-    re.compile(r"Balance\s*(?:Due)?\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I),
-    re.compile(r"Net\s*(?:Amount|Payable)\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I),
-    re.compile(r"Invoice\s*Total\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I),
-    re.compile(r"TOTAL\s*DUE\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I),
-    re.compile(r"(?<![A-Za-z])TOTAL(?!\s*(?:Tax|GST|VAT|Before))\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I),
-    re.compile(r"Amount\s*Chargeable\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I),
-    re.compile(r"Final\s*Amount\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I),
+    re.compile(rf"\bGrand\s*Total\b{_AMT_PREFIX}{_AMT_NUM}", re.I),
+    re.compile(rf"\bTotal\s*to\s*Pay\b{_AMT_PREFIX}{_AMT_NUM}", re.I),
+    re.compile(rf"\b(?:Invoice|Receipt|Bill|Order|Net|Final)\s*Total\b{_AMT_PREFIX}{_AMT_NUM}", re.I),
+    re.compile(rf"\bAmount\s*(?:Due|Paid|Payable|Chargeable)\b{_AMT_PREFIX}{_AMT_NUM}", re.I),
+    re.compile(rf"\bBalance\s*(?:Due|Payable)?\b{_AMT_PREFIX}{_AMT_NUM}", re.I),
+    re.compile(rf"\bNet\s*(?:Amount|Payable)\b{_AMT_PREFIX}{_AMT_NUM}", re.I),
+    re.compile(rf"\bFinal\s*Amount\b{_AMT_PREFIX}{_AMT_NUM}", re.I),
+    re.compile(rf"\bTotal\s*(?:Due|Payable|Amount)\b{_AMT_PREFIX}{_AMT_NUM}", re.I),
+    re.compile(rf"{_AMT_NUM}\s+(?:Pay\s*This\s*Amount|Total\s*Due|Amount\s*Due)\b", re.I),
+    # (?<![A-Za-z]) stops "Total" matching inside "SUBTOTAL"; negative lookbehinds skip Line/Item Total and Tax/GST/VAT totals.
+    re.compile(rf"(?<![A-Za-z])(?<!Sub[-\s])(?<!Line\s)(?<!Item\s)Total(?!\s*(?:Tax|GST|VAT|Before|Items|Qty|Quantity|Discount|Pages?))\b{_AMT_PREFIX}{_AMT_NUM}", re.I),
 ]
 
 _RE_SUBTOTAL = [
-    re.compile(r"Sub[-\s]?Total\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I),
-    re.compile(r"Subtotal\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I),
-    re.compile(r"Taxable\s*(?:Amt|Amount|Value)?\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I),
-    re.compile(r"Total\s*Before\s*Tax\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I),
+    re.compile(rf"\bSub[-\s]?Total\b{_AMT_PREFIX}{_AMT_NUM}", re.I),
+    re.compile(rf"\bSubtotal\b{_AMT_PREFIX}{_AMT_NUM}", re.I),
+    re.compile(rf"\bTaxable\s*(?:Amt|Amount|Value)?\b{_AMT_PREFIX}{_AMT_NUM}", re.I),
+    re.compile(rf"\bTotal\s*Before\s*Tax\b{_AMT_PREFIX}{_AMT_NUM}", re.I),
 ]
 
 _RE_TAX = [
-    re.compile(r"Total\s*Tax\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d+)", re.I),
-    re.compile(r"Total\s*GST\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d+)", re.I),
-    re.compile(r"Tax\s*(?:Rate)?\s*\(?[\d.]+%?\)?\s*:?\s*[₹$£€Rs.\s]*([\d,]+\.?\d+)", re.I),
-    re.compile(r"(?:CGST|SGST|IGST)\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d+)", re.I),
-    re.compile(r"VAT\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d+)", re.I),
-    re.compile(r"Service\s*Tax\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d+)", re.I),
+    re.compile(rf"\bTotal\s*Tax\b{_PCT_OPT}{_AMT_PREFIX}(\d[\d,]*\.\d+|\d+)(?!\s*%)", re.I),
+    re.compile(rf"\bTotal\s*GST\b{_PCT_OPT}{_AMT_PREFIX}(\d[\d,]*\.\d+|\d+)(?!\s*%)", re.I),
+    re.compile(rf"\b(?:Sales|Service)\s*Tax(?!\s*Rate)\b{_PCT_OPT}{_AMT_PREFIX}(\d[\d,]*\.\d+|\d+)(?!\s*%)", re.I),
+    re.compile(rf"\b(?:CGST|SGST|IGST|GST)\b{_PCT_OPT}{_AMT_PREFIX}(\d[\d,]*\.\d+|\d+)(?!\s*%)", re.I),
+    re.compile(rf"\bVAT\b(?!\s*(?:Nr|No|Number|#))(?:\s*:)?{_PCT_OPT}{_AMT_PREFIX}(\d[\d,]*\.\d+|\d+)(?!\s*%)", re.I),
+    re.compile(rf"\bTax(?!\s*(?:Invoice|Rate|Nr|No|Number|#))\b{_PCT_OPT}{_AMT_PREFIX}(\d[\d,]*\.\d+|\d+)(?!\s*%)", re.I),
 ]
 
 # "Discount: 50", "Discount (10%): $51.16", "Discount (0.2%) 4.52" — the percentage is not the amount
-_RE_DISCOUNT = re.compile(r"Discount\s*(?:\(\s*[\d.]+\s*%\s*\))?\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I)
-_RE_SHIPPING = re.compile(r"(?:Shipping|Delivery|Freight|Handling)\s*(?:Charge|Fee|Cost)?\s*[₹$£€Rs.\s:]*\s*([\d,]+\.?\d{0,2})", re.I)
+_RE_DISCOUNT = re.compile(rf"\bDiscount\b(?:\s*\(\s*[\d.]+\s*%\s*\))?{_AMT_PREFIX}([\d,]+\.?\d{{0,2}})(?!\s*%)", re.I)
+_RE_SHIPPING = re.compile(rf"\b(?:Shipping|Delivery|Freight|Handling)\b(?:\s*(?:Charge|Fee|Cost))?{_AMT_PREFIX}([\d,]+\.?\d{{0,2}})(?!\s*%)", re.I)
 
 _RE_NUMBER_COMMA = re.compile(r"(\d{1,3}(?:,\d{3})*\.\d{2})")
 _RE_NUMBER_PLAIN = re.compile(r"(\d{1,3}(?:,\d{3})+)")
@@ -226,8 +238,25 @@ _RE_WAYBILL = re.compile(r"Waybill\s*(?:No|Number|#)\.?\s*:?\s*([A-Z0-9]+)", re.
 # FIELD EXTRACTORS
 # ============================================================
 
-_RE_CUSTOMER_HEADER = re.compile(r"\b(?:bill(?:ed)?|ship(?:ped)?|sold|deliver(?:ed)?|invoice)\s*to\b|\bcustomer\s*(?:name|details)?\s*:", re.I)
+_RE_CUSTOMER_HEADER = re.compile(
+    r"\b(?:bill(?:ed)?|ship(?:ped)?|sold|deliver(?:ed)?|invoice|receipt)\s*to\b"
+    r"|\bcustomer\s*(?:name|details)?\s*:|\bbuyer\s*(?:name|details)?\s*:|\bpayable\s*to\b",
+    re.I,
+)
 _RE_FIELD_LABEL = re.compile(r"^[A-Za-z][A-Za-z0-9 .()%/#-]{1,30}:")  # value may be on its own line
+_RE_CLIENT_PLACEHOLDER = re.compile(
+    r"\b(?:client'?s?|customer'?s?|recipient'?s?|buyer'?s?)\s+(?:company|name|address|business|vat|tax|registration)\b",
+    re.I,
+)
+_RE_SECTION_HEADING = re.compile(
+    r"^(?:seller|buyer|bill\s*(?:to|from)|ship\s*(?:to|from)|sold\s*to|payable\s*to|"
+    r"payment\s*(?:details|method|options?)|bank\s*(?:details|name)|customer\s*details|"
+    r"notes?|description|subtotal|sub\s*total|total|tax|vat|qty|quantity|"
+    r"unit\s*price|price\s*[a-z]?|years?|item\s*name|amount|shipping|freight|discount|"
+    r"(?:invoice|bill|receipt|due)\s*date|p\.?o\.?\s*(?:no\.?|#)?|"
+    r"terms\s*(?:&|and|of)?\s*conditions?|signature)$",
+    re.I,
+)
 # "Name of Medical Institution: ChildCare Hospital", "Vendor: X" — the value IS the vendor.
 # \s* rather than \s+ because OCR often drops spaces ("Nameofmedical Institution:...").
 _RE_VENDOR_LABEL = re.compile(
@@ -249,14 +278,16 @@ def extract_vendor(sorted_lines: List[str], flat: str, numbers: List[float]) -> 
         if pat.search(flat):
             return name
 
+    cleaned_lines: List[str] = []
     candidates = []
     customer_block_until = -1
     for i, line in enumerate(sorted_lines[:30]):
         cleaned = _RE_CLEAN_HTML.sub("", line).strip()
         cleaned = _RE_MULTI_SPACE.sub(" ", cleaned)
-        # The few lines after "Bill To:" / "Ship To:" name the customer, not the vendor.
+        cleaned_lines.append(cleaned)
+        # The lines after "Bill To:" / "Ship To:" name the customer, not the vendor.
         if _RE_CUSTOMER_HEADER.search(cleaned):
-            customer_block_until = i + 3
+            customer_block_until = i + 5
             continue
         labelled = _RE_VENDOR_LABEL.match(cleaned)
         if labelled:
@@ -269,6 +300,10 @@ def extract_vendor(sorted_lines: List[str], flat: str, numbers: List[float]) -> 
             continue
         if _RE_JUNK_ONLY.match(cleaned):
             continue
+        if _RE_CLIENT_PLACEHOLDER.search(cleaned):
+            continue
+        if _RE_SECTION_HEADING.match(cleaned.strip(" :[]")):
+            continue
         if _RE_NOISE_WORDS.search(cleaned) and len(cleaned) < 15:
             continue
 
@@ -280,8 +315,12 @@ def extract_vendor(sorted_lines: List[str], flat: str, numbers: List[float]) -> 
         alpha_ratio = alpha_count / max(len(cleaned), 1)
         if alpha_ratio < 0.3:
             continue
+        if not re.search(r"[A-Za-z]{2,}", cleaned) or re.match(r"^\d+\s+[A-Za-z]$", cleaned):
+            continue
 
-        if _COMPANY_SUFFIXES.search(cleaned):
+        is_field_line = bool(_RE_FIELD_LABEL.match(cleaned))
+        has_money_token = bool(re.search(r"[₹$£€¥]\s*\d", cleaned))
+        if _COMPANY_SUFFIXES.search(cleaned) and not is_field_line and not has_money_token:
             score += 5.0
         if cleaned.istitle() or cleaned.isupper():
             score += 2.0
@@ -291,10 +330,16 @@ def extract_vendor(sorted_lines: List[str], flat: str, numbers: List[float]) -> 
             score += 1.5
         elif 10 < i <= 20:
             score += 0.5
+        else:
+            score -= 2.0  # footer/bank-detail lines at the bottom are rarely the vendor header
+        if cleaned.startswith("[") and cleaned.endswith("]"):
+            score -= 2.5  # unfilled template placeholders like [Bank name] shouldn't beat headers
         if i <= customer_block_until:
-            score -= 3.0
-        if _RE_FIELD_LABEL.match(cleaned):
-            score -= 3.0  # "Ship Mode: First Class", "Shipping: $4.29" are fields, not names
+            score -= 4.0
+        if is_field_line:
+            score -= 4.0  # "Ship Mode: First Class", "Shipping: $1.39" are fields, not names
+        if has_money_token:
+            score -= 2.0
         if _RE_ADDRESS_INDICATORS.search(cleaned):
             score -= 3.0
         if re.search(r"\d{1,2}[/-]\d{1,2}[/-]\d{2,4}", cleaned):
@@ -312,11 +357,33 @@ def extract_vendor(sorted_lines: List[str], flat: str, numbers: List[float]) -> 
         if "," in cleaned and len(cleaned) > 30:
             score -= 1.5
 
-        candidates.append((score, cleaned))
+        candidates.append((score, i, cleaned))
 
     if candidates:
-        candidates.sort(key=lambda x: x[0], reverse=True)
-        best = candidates[0][1]
+        candidates.sort(key=lambda x: (x[0], -x[1]), reverse=True)
+        best_score, best_idx, best = candidates[0]
+        # Centered/stacked top header logos often put name + suffix on consecutive lines ("Culbertson" / "Hotel").
+        if (
+            0 < best_idx <= 4
+            and _COMPANY_SUFFIXES.search(best)
+            and len(best.split()) <= 2
+        ):
+            prev = cleaned_lines[best_idx - 1]
+            if (
+                prev
+                and 2 <= len(prev) <= 40
+                and len(prev.split()) <= 3
+                and ":" not in prev
+                and "@" not in prev
+                and not any(c.isdigit() for c in prev)
+                and not _RE_CUSTOMER_HEADER.search(prev)
+                and not _RE_NOISE_WORDS.search(prev)
+                and not _RE_ADDRESS_INDICATORS.search(prev)
+                and not _RE_SECTION_HEADING.match(prev.strip(" :[]"))
+                and not _RE_FIELD_LABEL.match(prev)
+            ):
+                best = f"{prev} {best}"
+
         best = re.sub(r",\s*(?:Bangalore|Mumbai|Delhi|Chennai|Kolkata|Pune|India|USA|UK)$", "", best, flags=re.I).strip()
         if best.isupper():
             return best
@@ -330,18 +397,18 @@ def extract_vendor(sorted_lines: List[str], flat: str, numbers: List[float]) -> 
 
 # "Invoice No.", "Bill No", "Receipt Number", "Vr. No.", "Invoice #" ...
 _RE_INVOICE_LABEL = re.compile(
-    r"\b(?:tax\s*)?(?:invoice|inv|bill|receipt|voucher|vr)\s*\.?\s*(?:no|number|num|#)\b\.?", re.I)
+    r"\b(?:tax\s*)?(?:invoice|inv|bill|receipt|voucher|vr)\s*\.?\s*(?:no\.?|number|num|#|n[o°])\b\.?", re.I)
 # ...but not these, which label other numbers
 _RE_OTHER_NO_LABEL = re.compile(
     r"(?:e\s*-?\s*way|account|a/?c|mobile|phone|vehicle|gr\s*/?\s*rr|lr|challan|order|po|ack)\s*\.?\s*(?:bill\s*)?(?:no|number)",
     re.I)
 # A line that holds only a value, e.g. ":PB-B-11476" (OCR often splits it from its label)
-_RE_VALUE_ONLY = re.compile(r"^[\s:：#.\-]*([A-Z0-9][A-Z0-9/_.\-]{1,24})\s*$", re.I)
+_RE_VALUE_ONLY = re.compile(r"^[\s:：#.\-\|\[\]]*([A-Z0-9][A-Z0-9/_.\-]{1,24})\s*$", re.I)
 _RE_DATE_LIKE = re.compile(r"^\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}$")
 
 
 def _valid_invoice(val: str) -> Optional[str]:
-    val = re.sub(r"\s+", "", val).strip(".:,;：-")
+    val = re.sub(r"\s+", "", val).strip(".:,;：-|[]")
     lower = val.lower()
     if (len(val) < 2 or not any(c.isdigit() for c in val)
             or lower in _INVOICE_STOP_WORDS or lower.startswith("gst")
@@ -358,7 +425,7 @@ def extract_invoice_number(sorted_lines: List[str], flat: str, numbers: List[flo
         label = _RE_INVOICE_LABEL.search(line)
         if not label or _RE_OTHER_NO_LABEL.search(line[:label.end()]):
             continue
-        rest = re.match(r"^[\s:：#.\-]*([A-Z0-9][A-Z0-9/_.\-]{1,24})", line[label.end():], re.I)
+        rest = re.match(r"^[\s:：#.\-\|\[\]]*([A-Z0-9][A-Z0-9/_.\-]{1,24})", line[label.end():], re.I)
         if rest and (val := _valid_invoice(rest.group(1))):
             return val
         for j in (i - 1, i + 1, i - 2, i + 2):
@@ -383,22 +450,25 @@ def extract_date(sorted_lines: List[str], flat: str, numbers: List[float]) -> Op
     """Extract date with multi-strategy approach for maximum recall."""
 
     # --- Strategy 1: Look for explicitly labeled dates (highest confidence) ---
+    # Skip Due/Expiry dates here so "DUE DATE: 01/02/25" never beats "INVOICE DATE. 12/23/24".
     _LABELED_DATE_PATTERNS = [
-        re.compile(r"(?:Invoice|Bill|Receipt|Tax\s*Invoice|Inv)\s*Date\s*:?\s*(\d{1,2}\s*[/.\-]\s*\d{1,2}\s*[/.\-]\s*\d{2,4})", re.I),
-        re.compile(r"(?:Invoice|Bill|Receipt|Tax\s*Invoice|Inv)\s*Date\s*:?\s*(\d{1,2}\s*[/.\-]?\s*(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s*[/.\-]?\s*\d{2,4})", re.I),
-        re.compile(r"(?:Dated?|Date)\s*:?\s*(\d{1,2}\s*[/.\-]\s*\d{1,2}\s*[/.\-]\s*\d{2,4})", re.I),
-        re.compile(r"(?:Dated?|Date)\s*:?\s*(\d{1,2}\s*[/.\-]?\s*(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s*[/.\-]?\s*\d{2,4})", re.I),
-        re.compile(r"(?:Dated?|Date)\s*:?\s*((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s*[/.\-]?\s*\d{1,2}\s*[,/.\-]?\s*\d{4})", re.I),
-        re.compile(r"(?:Dated?|Date)\s*:?\s*(\d{4}\s*[/.\-]\s*\d{1,2}\s*[/.\-]\s*\d{1,2})", re.I),
-        re.compile(r"Dt\s*[:.]\s*(\d{1,2}\s*[/.\-]\s*\d{1,2}\s*[/.\-]\s*\d{2,4})", re.I),
+        re.compile(r"(?:Invoice|Bill|Receipt|Tax\s*Invoice|Inv)\s*Date\s*[:.\s]+\s*(\d{1,2}\s*[/.\-]\s*\d{1,2}\s*[/.\-]\s*\d{2,4})", re.I),
+        re.compile(r"(?:Invoice|Bill|Receipt|Tax\s*Invoice|Inv)\s*Date\s*[:.\s]+\s*(\d{1,2}\s*[/.\-]?\s*(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s*[,/.\-\s]*\d{2,4})", re.I),
+        re.compile(r"(?:Invoice|Bill|Receipt|Tax\s*Invoice|Inv)\s*Date\s*[:.\s]+\s*((?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s*[:.,/-]?\s*\d{1,2}\s*[,/.\-\s]*\d{4})", re.I),
+        re.compile(r"(?<!Due\s)(?<!Expiry\s)\b(?:Dated?|Date)\s*[:.\s]+\s*(\d{1,2}\s*[/.\-]\s*\d{1,2}\s*[/.\-]\s*\d{2,4})", re.I),
+        re.compile(r"(?<!Due\s)(?<!Expiry\s)\b(?:Dated?|Date)\s*[:.\s]+\s*(\d{1,2}\s*[/.\-]?\s*(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s*[,/.\-\s]*\d{2,4})", re.I),
+        re.compile(r"(?<!Due\s)(?<!Expiry\s)\b(?:Dated?|Date)\s*[:.\s]+\s*((?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s*[:.,/-]?\s*\d{1,2}\s*[,/.\-\s]*\d{4})", re.I),
+        re.compile(r"(?<!Due\s)\b(?:Dated?|Date)\s*[:.\s]+\s*(\d{4}\s*[/.\-]\s*\d{1,2}\s*[/.\-]\s*\d{1,2})", re.I),
+        re.compile(r"\bDt\s*[:.]\s*(\d{1,2}\s*[/.\-]\s*\d{1,2}\s*[/.\-]\s*\d{2,4})", re.I),
     ]
 
     def _clean_date(raw: str) -> str:
-        return re.sub(r"\s*([/.\-,])\s*", r"\1", raw.strip())
+        s = re.sub(r"([A-Za-z]+):\s*(\d)", r"\1 \2", raw.strip())
+        return re.sub(r"\s*([/.\-,])\s*", r"\1", s)
 
     # Search labeled patterns in each line first (more accurate than flat text)
-    for line in sorted_lines:
-        for pat in _LABELED_DATE_PATTERNS:
+    for pat in _LABELED_DATE_PATTERNS:
+        for line in sorted_lines:
             m = pat.search(line)
             if m:
                 return _clean_date(m.group(1))
@@ -410,18 +480,21 @@ def extract_date(sorted_lines: List[str], flat: str, numbers: List[float]) -> Op
             return _clean_date(m.group(1))
 
     # --- Strategy 2: Search each line individually for date-like patterns ---
-    # Lines are cleaner than concatenated flat text
-    for line in sorted_lines:
-        for pat in _DATE_PATTERNS:
-            m = pat.search(line)
-            if m:
-                candidate = _clean_date(m.group(1))
-                # Reject if the candidate has no separators at all (just digits)
-                # — real dates always have at least one separator or month name
-                stripped = candidate.replace(" ", "")
-                if re.match(r"^\d+$", stripped):
-                    continue
-                return candidate
+    # Prefer non-Due/Expiry lines first so unlabeled dates don't get shadowed by Due Date.
+    for allow_due in (False, True):
+        for line in sorted_lines:
+            if not allow_due and re.search(r"\b(?:Due|Expiry|Valid\s*(?:Until|Till))\s*(?:Date)?\b", line, re.I):
+                continue
+            for pat in _DATE_PATTERNS:
+                m = pat.search(line)
+                if m:
+                    candidate = _clean_date(m.group(1))
+                    # Reject if the candidate has no separators at all (just digits)
+                    # — real dates always have at least one separator or month name
+                    stripped = candidate.replace(" ", "")
+                    if re.match(r"^\d+$", stripped):
+                        continue
+                    return candidate
 
     # --- Strategy 3: Fall back to flat text search ---
     for pat in _DATE_PATTERNS:
@@ -485,18 +558,51 @@ def extract_pan(sorted_lines: List[str], flat: str, numbers: List[float]) -> Opt
     return match.group(1) if match else None
 
 
+def _extract_amount_match(
+    patterns: List[re.Pattern],
+    sorted_lines: List[str],
+    flat: str,
+    accept: Optional[Callable[[float], bool]] = None,
+    allow_wrapped: bool = True,
+    allow_flat: bool = True,
+) -> Optional[float]:
+    """Match monetary amounts in pattern priority order, preferring bottom-most line hits."""
+    def _pick(matches: List[str]) -> Optional[float]:
+        for m in reversed(matches):
+            val = m.replace(",", "").strip()
+            try:
+                num = float(val)
+                if num > 0 and (accept is None or accept(num)):
+                    return round(num, 2)
+            except ValueError:
+                continue
+        return None
+
+    for pattern in patterns:
+        for line in reversed(sorted_lines):
+            if (val := _pick(pattern.findall(line))) is not None:
+                return val
+        if allow_wrapped:
+            for i in range(len(sorted_lines) - 2, -1, -1):
+                nxt = sorted_lines[i + 1].lstrip()
+                if re.match(
+                    r"^(?:(?:Rs\.?|INR|USD|EUR|GBP|ZAR|CAD|AUD|SGD|NZD|AED|SAR|MYR|JPY|CHF|RM|[₹$£€¥R])\s*\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*\.\d{1,2})(?:\s|$)",
+                    nxt,
+                    re.I,
+                ):
+                    if (val := _pick(pattern.findall(f"{sorted_lines[i]} {sorted_lines[i + 1]}"))) is not None:
+                        return val
+    if allow_flat:
+        for pattern in patterns:
+            if (val := _pick(pattern.findall(flat))) is not None:
+                return val
+    return None
+
+
 def extract_grand_total(sorted_lines: List[str], flat: str, numbers: List[float]) -> Optional[float]:
-    for pattern in _RE_GRAND_TOTAL:
-        matches = pattern.findall(flat)
-        if matches:
-            for m in reversed(matches):
-                val = m.replace(",", "").strip()
-                try:
-                    num = float(val)
-                    if num > 0:
-                        return round(num, 2)
-                except ValueError:
-                    continue
+    matched = _extract_amount_match(_RE_GRAND_TOTAL, sorted_lines, flat)
+    if matched is not None:
+        return matched
     if numbers and len(numbers) > 0:
         largest = numbers[0]
         if largest > 1.0:
@@ -505,17 +611,9 @@ def extract_grand_total(sorted_lines: List[str], flat: str, numbers: List[float]
 
 
 def extract_sub_total(sorted_lines: List[str], flat: str, numbers: List[float]) -> Optional[float]:
-    for pattern in _RE_SUBTOTAL:
-        matches = pattern.findall(flat)
-        if matches:
-            for m in reversed(matches):
-                val = m.replace(",", "").strip()
-                try:
-                    num = float(val)
-                    if num > 0:
-                        return round(num, 2)
-                except ValueError:
-                    continue
+    matched = _extract_amount_match(_RE_SUBTOTAL, sorted_lines, flat)
+    if matched is not None:
+        return matched
     grand = extract_grand_total(sorted_lines, flat, numbers)
     if grand and len(numbers) >= 2:
         for candidate in numbers[1:]:
@@ -526,19 +624,17 @@ def extract_sub_total(sorted_lines: List[str], flat: str, numbers: List[float]) 
 
 def extract_total_tax(sorted_lines: List[str], flat: str, numbers: List[float]) -> Optional[float]:
     grand = extract_grand_total(sorted_lines, flat, numbers)
-    for pattern in _RE_TAX:
-        matches = pattern.findall(flat)
-        if matches:
-            for m in reversed(matches):
-                val = m.replace(",", "").strip()
-                try:
-                    num = float(val)
-                    # Tax is never half the bill or more; bigger values are OCR run-ons
-                    # (e.g. a whole tax table read as one number).
-                    if num > 0 and (not grand or num < grand * 0.5):
-                        return round(num, 2)
-                except ValueError:
-                    continue
+    # Tax is never half the bill or more; bigger values are OCR run-ons
+    # (e.g. a whole tax table read as one number).
+    matched = _extract_amount_match(
+        _RE_TAX,
+        sorted_lines,
+        flat,
+        accept=lambda num: not grand or num < grand * 0.5,
+        allow_flat=False,
+    )
+    if matched is not None:
+        return matched
     sub = extract_sub_total(sorted_lines, flat, numbers)
     if grand and sub:
         # Whatever total - subtotal leaves after shipping and discount is tax;
@@ -566,7 +662,13 @@ def _reconcile_amounts(result: dict, numbers: List[float], sorted_lines: List[st
     discount = extract_discount(sorted_lines, flat, numbers) or 0.0
 
     def agrees(s, t):
-        return s is not None and t is not None and abs(s + t + shipping - discount - grand) <= 1.0
+        if s is None or t is None:
+            return False
+        # Some bills include discounts before Subtotal; accept either convention when verified against Grand Total.
+        return (
+            abs(s + t + shipping - discount - grand) <= 1.0
+            or (discount > 0 and abs(s + t + shipping - grand) <= 1.0)
+        )
 
     # Whole numbers as printed ("1,779.66", "363.20") — not digits inside a longer number.
     tokens = []
@@ -595,22 +697,28 @@ def _reconcile_amounts(result: dict, numbers: List[float], sorted_lines: List[st
 
 
 def extract_discount(sorted_lines: List[str], flat: str, numbers: List[float]) -> Optional[float]:
-    match = _RE_DISCOUNT.search(flat)
-    if match:
-        try:
-            return round(float(match.group(1).replace(",", "")), 2)
-        except ValueError:
-            pass
+    for line in sorted_lines:
+        # Ignore negative table rows ("Discount  1  -1,000.00  -1,000.00") where 1 is Qty and Subtotal already deducts it.
+        if re.search(r"(?:^|\s)-\d[\d,]*\.\d{2}", line):
+            continue
+        match = _RE_DISCOUNT.search(line)
+        if match:
+            try:
+                return round(float(match.group(1).replace(",", "")), 2)
+            except ValueError:
+                continue
     return None
 
 
 def extract_shipping_amount(sorted_lines: List[str], flat: str, numbers: List[float]) -> Optional[float]:
-    match = _RE_SHIPPING.search(flat)
-    if match:
-        try:
-            return round(float(match.group(1).replace(",", "")), 2)
-        except ValueError:
-            pass
+    # Search line-by-line only so an empty "FREIGHT" row doesn't capture the next line's grand total.
+    for line in sorted_lines:
+        match = _RE_SHIPPING.search(line)
+        if match:
+            try:
+                return round(float(match.group(1).replace(",", "")), 2)
+            except ValueError:
+                continue
     return None
 
 
@@ -714,17 +822,25 @@ def extract_place_of_supply(sorted_lines: List[str], flat: str, numbers: List[fl
 
 
 def extract_currency(sorted_lines: List[str], flat: str, numbers: List[float]) -> Optional[str]:
-    if "₹" in flat or "Rs." in flat or "INR" in flat or "Rupees" in flat:
+    if "₹" in flat or "Rs." in flat or re.search(r"\bINR\b|\bRupees\b", flat, re.I):
         return "INR"
-    if "£" in flat or "GBP" in flat:
+    if re.search(r"\bCAD\b|C\$\s*\d", flat, re.I):
+        return "CAD"
+    if re.search(r"\bAUD\b|A\$\s*\d", flat, re.I):
+        return "AUD"
+    if re.search(r"\bZAR\b", flat, re.I) or re.search(r"(?<![A-Za-z])R\s*\d[\d,]*(?:\.\d{2})?\b", flat):
+        return "ZAR"
+    if "£" in flat or re.search(r"\bGBP\b", flat, re.I):
         return "GBP"
-    if "€" in flat or "EUR" in flat:
+    if "€" in flat or re.search(r"\bEUR\b", flat, re.I):
         return "EUR"
-    if "$" in flat or "USD" in flat:
+    if re.search(r"\bSGD\b|\bNZD\b|\bAED\b", flat, re.I):
+        return re.search(r"\b(SGD|NZD|AED)\b", flat, re.I).group(1).upper()
+    if "$" in flat or re.search(r"\bUSD\b", flat, re.I):
         return "USD"
-    if "¥" in flat or "JPY" in flat:
+    if "¥" in flat or re.search(r"\bJPY\b", flat, re.I):
         return "JPY"
-    if re.search(r"India", flat, re.I):
+    if re.search(r"\bIndia\b", flat, re.I):
         return "INR"
     return None
 
@@ -921,43 +1037,167 @@ ALL_FIELD_NAMES = list(FIELD_REGISTRY.keys())
 # ============================================================
 
 class BillEngine:
-    """Universal Bill & Receipt OCR Engine."""
+    """Universal Bill & Receipt OCR Engine (Baseline DocTR)."""
 
     def __init__(self):
         self.engine = get_engine()
 
     def _preprocess(self, img: np.ndarray) -> np.ndarray:
-        """Grayscale + resize for speed."""
-        if len(img.shape) == 3:
-            img = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        """Convert to 3-channel RGB for DocTR, upscale small rasters, and cap huge ones."""
+        if len(img.shape) == 2:
+            img = cv2.cvtColor(img, cv2.COLOR_GRAY2RGB)
+        elif img.shape[2] == 4:
+            img = cv2.cvtColor(img, cv2.COLOR_BGRA2RGB)
+        else:
+            img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
         h, w = img.shape[:2]
-        if max(h, w) > MAX_IMAGE_DIM:
-            scale = MAX_IMAGE_DIM / max(h, w)
+        max_dim = max(h, w)
+        if max_dim > MAX_IMAGE_DIM:
+            scale = MAX_IMAGE_DIM / max_dim
             img = cv2.resize(img, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+        elif 320 <= max_dim < MIN_IMAGE_DIM:
+            # Small web/template rasters (<1280px) suffer recognizer glyph errors without upscaling.
+            scale = min(2.0, MIN_IMAGE_DIM / max_dim)
+            img = cv2.resize(img, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_CUBIC)
         return img
 
-    def ocr(self, image_path) -> Tuple[List[str], str, float]:
-        """Run OCR and return sorted lines + flat text + avg confidence."""
+    @staticmethod
+    def _cluster_visual_rows(
+        items: List[Tuple[float, float, float, float, float, float, str]]
+    ) -> List[str]:
+        """Group line boxes sharing the same horizontal baseline left-to-right without chaining."""
+        ordered = sorted(items, key=lambda t: (t[2], t[4]))
+        rows: List[Dict[str, Any]] = []
+        for it in ordered:
+            y0, y1, yc, h, x0, x1, _ = it
+            best_row = None
+            best_dist = 1e9
+            for r in rows:
+                min_h = min(r["h"], h)
+                overlap = min(r["y1"], y1) - max(r["y0"], y0)
+                if overlap >= 0.45 * min_h and abs(yc - r["yc"]) <= 0.50 * min_h:
+                    dist = abs(yc - r["yc"])
+                    if dist < best_dist:
+                        best_dist = dist
+                        best_row = r
+            if best_row is not None:
+                best_row["items"].append(it)
+                # Keep core row band anchored to normal-height text so tall headings can't bridge lines.
+                normal = [x for x in best_row["items"] if x[3] <= best_row["h"] * 1.4]
+                if normal:
+                    best_row["yc"] = sum(x[2] for x in normal) / len(normal)
+                    best_row["h"] = min(best_row["h"], min(x[3] for x in normal))
+                    best_row["y0"] = best_row["yc"] - best_row["h"] / 2.0
+                    best_row["y1"] = best_row["yc"] + best_row["h"] / 2.0
+            else:
+                rows.append({"y0": y0, "y1": y1, "yc": yc, "h": h, "items": [it]})
+        rows.sort(key=lambda r: r["yc"])
+        return [" ".join(x[6] for x in sorted(r["items"], key=lambda x: x[4])) for r in rows]
+
+    @staticmethod
+    def _filter_vendor_segments(
+        items: List[Tuple[float, float, float, float, float, float, str]]
+    ) -> List[str]:
+        """Order individual DocTR segments for vendor scoring and mask multi-column Bill-To zones."""
+        ordered = sorted(items, key=lambda t: (t[2], t[4]))
+        skip_zones: List[Tuple[float, float, float, float]] = []
+        for _, y0, yc, h, x0, x1, txt in ordered:
+            if _RE_CUSTOMER_HEADER.search(txt) or re.search(
+                r"\b(?:payment|bank)\s*(?:details|method|options?)\b", txt, re.I
+            ):
+                skip_zones.append((max(0.0, x0 - 0.03), min(1.0, max(x1 + 0.10, x0 + 0.22)), y0, y0 + 0.13))
+
+        kept: List[str] = []
+        for y0, _, yc, _, x0, x1, txt in ordered:
+            # Match left-edge column alignment so narrow Bill-To/Ship-To columns don't swallow wide centered logos below.
+            in_skip_zone = any(
+                (zx0 <= x0 <= zx1 and abs(x0 - zx0) <= 0.08) and zy0 < yc <= zy1
+                for zx0, zx1, zy0, zy1 in skip_zones
+            )
+            if not in_skip_zone:
+                kept.append(txt)
+        return kept
+
+    @classmethod
+    def _extract_doctr_layout(cls, doc) -> Tuple[List[str], List[str], str, float]:
+        """Extract visual row lines, column-filtered vendor lines, flat text, and confidence."""
+        pages = getattr(doc, "pages", None)
+        if not pages:
+            return [], [], "", 0.0
+
+        items: List[Tuple[float, float, float, float, float, float, str]] = []
+        scores: List[float] = []
+        for block in pages[0].blocks:
+            for line in block.lines:
+                words = [w for w in line.words if getattr(w, "value", None) and w.value.strip()]
+                if not words:
+                    continue
+                words.sort(
+                    key=lambda w: float(w.geometry[0][0])
+                    if isinstance(w.geometry[0], (tuple, list))
+                    else float(w.geometry[0])
+                )
+                line_text = " ".join(w.value.strip() for w in words)
+                for w in words:
+                    conf = getattr(w, "confidence", None)
+                    if conf is not None:
+                        try:
+                            scores.append(float(conf))
+                        except (TypeError, ValueError):
+                            pass
+
+                geom = line.geometry
+                if len(geom) == 2 and isinstance(geom[0], (tuple, list)):
+                    x0, y0 = float(geom[0][0]), float(geom[0][1])
+                    x1, y1 = float(geom[1][0]), float(geom[1][1])
+                else:
+                    x0, y0, x1, y1 = float(geom[0]), float(geom[1]), float(geom[2]), float(geom[3])
+                h = max(y1 - y0, 1e-4)
+                items.append((y0, y1, (y0 + y1) / 2.0, h, x0, x1, line_text))
+
+        sorted_lines = cls._cluster_visual_rows(items)
+        if not sorted_lines:
+            return [], [], "", 0.0
+        vendor_lines = cls._filter_vendor_segments(items) or sorted_lines
+        full_text = " ".join(sorted_lines)
+        avg_confidence = round(sum(scores) / len(scores), 4) if scores else 0.85
+        return sorted_lines, vendor_lines, full_text, avg_confidence
+
+    @classmethod
+    def _extract_doctr_lines(cls, doc) -> Tuple[List[str], str, float]:
+        """Convert a DocTR Document into top-to-bottom sorted text lines + avg word confidence."""
+        sorted_lines, _, full_text, avg_confidence = cls._extract_doctr_layout(doc)
+        return sorted_lines, full_text, avg_confidence
+
+    def _ocr_with_layout(self, image_path) -> Tuple[List[str], List[str], str, float]:
+        """Run Baseline DocTR OCR under thread lock and return row lines + vendor lines."""
         img = cv2.imread(str(image_path))
         if img is None:
             raise ValueError(f"Cannot read image: {image_path}")
 
         img = self._preprocess(img)
-        result = self.engine(img)
-
+        with _ENGINE_LOCK:
+            try:
+                import torch
+                with torch.inference_mode():
+                    result = self.engine([img])
+            except ImportError:
+                result = self.engine([img])
         if not result:
-            return [], "", 0.0
+            return [], [], "", 0.0
 
+        if hasattr(result, "pages"):
+            return self._extract_doctr_layout(result)
+
+        # Fallback for mocked/legacy box results
         text_with_pos = []
         scores = []
-
         if hasattr(result, "boxes") and result.boxes is not None:
             for i, txt in enumerate(result.txts):
                 if not txt or not txt.strip():
                     continue
                 y = float(result.boxes[i][0][1]) if result.boxes is not None else float(i)
                 text_with_pos.append((y, txt.strip()))
-                # Capture confidence score if available
                 if hasattr(result, "scores") and result.scores is not None and i < len(result.scores):
                     try:
                         scores.append(float(result.scores[i]))
@@ -969,7 +1209,6 @@ class BillEngine:
                     bbox, txt = item[0], item[1]
                     if txt and str(txt).strip():
                         text_with_pos.append((float(bbox[0][1]) if bbox else 0.0, str(txt).strip()))
-                        # 3rd element is often the confidence score
                         if len(item) >= 3:
                             try:
                                 scores.append(float(item[2]))
@@ -978,13 +1217,21 @@ class BillEngine:
 
         text_with_pos.sort(key=lambda x: x[0])
         sorted_lines = [t[1] for t in text_with_pos]
+        if not sorted_lines:
+            return [], [], "", 0.0
         full_text = " ".join(sorted_lines)
         avg_confidence = round(sum(scores) / len(scores), 4) if scores else 0.85
+        return sorted_lines, sorted_lines, full_text, avg_confidence
+
+    def ocr(self, image_path) -> Tuple[List[str], str, float]:
+        """Run Baseline DocTR OCR and return sorted lines + flat text + avg confidence."""
+        sorted_lines, _, full_text, avg_confidence = self._ocr_with_layout(image_path)
         return sorted_lines, full_text, avg_confidence
 
     @staticmethod
     def extract(sorted_lines: List[str], full_text: str,
-                fields: Optional[List[str]] = None) -> Dict[str, Any]:
+                fields: Optional[List[str]] = None,
+                vendor_lines: Optional[List[str]] = None) -> Dict[str, Any]:
         """Extract only requested fields. Pure text processing — needs no OCR model,
         so it also serves PDF text layers."""
         if fields is None:
@@ -1027,7 +1274,8 @@ class BillEngine:
             extractor = FIELD_REGISTRY.get(field)
             if extractor:
                 try:
-                    result[field] = extractor(sorted_lines, flat, all_numbers)
+                    field_lines = vendor_lines if (field == "vendor_name" and vendor_lines) else sorted_lines
+                    result[field] = extractor(field_lines, flat, all_numbers)
                 except Exception:
                     result[field] = None
             else:
@@ -1040,8 +1288,8 @@ class BillEngine:
                       verbose: bool = False) -> Dict[str, Any]:
         """Full pipeline: OCR + Extract."""
         t0 = time.time()
-        sorted_lines, full_text, avg_confidence = self.ocr(image_path)
-        data = self.extract(sorted_lines, full_text, fields=fields)
+        sorted_lines, vendor_lines, full_text, avg_confidence = self._ocr_with_layout(image_path)
+        data = self.extract(sorted_lines, full_text, fields=fields, vendor_lines=vendor_lines)
 
         data["_filename"] = Path(image_path).name
         data["_ocr_time"] = round(time.time() - t0, 2)

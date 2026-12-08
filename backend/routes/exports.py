@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from database.connection import get_db
 from services.excel_export import generate_excel
+from services.export_safety import sanitize_spreadsheet_cell
 from services.pdf_file_export import generate_pdf
 from services import license_service
 from services.pdf_export import generate_vendor_pdf, generate_monthly_pdf, generate_hostel_pdf
@@ -97,17 +98,19 @@ def download_pdf(
 
 @router.post("/pdf")
 def export_pdf(req: PDFExportRequest):
+    if not req.data:
+        raise HTTPException(status_code=400, detail="No data to export")
     try:
-        if not req.data:
-            return {"status": "error", "message": "No data to export"}
-        generate_pdf(req.path, req.data)
-        with get_db() as conn:
-            if license_service.needs_watermark(conn):
-                out = Path(req.path) if Path(req.path).suffix else Path(req.path).with_suffix(".pdf")
-                out.write_bytes(license_service.watermark_export(conn, io.BytesIO(out.read_bytes()), "pdf").getvalue())
-        return {"status": "success"}
+        out = generate_pdf(req.path, req.data)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        return {"status": "error", "message": str(e)}
+        raise HTTPException(status_code=500, detail=str(e))
+
+    with get_db() as conn:
+        if license_service.needs_watermark(conn):
+            out.write_bytes(license_service.watermark_export(conn, io.BytesIO(out.read_bytes()), "pdf").getvalue())
+    return {"status": "success", "path": str(out)}
 
 
 # ── Template-driven exports (v2) ───────────────────────────────────────────
@@ -194,10 +197,12 @@ def _template_export(
                     cols = json.loads(template.get("table_columns_json") or "[]")
                     text = io.StringIO()
                     writer = csv.writer(text)
-                    writer.writerow([c.get("label") or c.get("field") for c in cols])
+                    writer.writerow([sanitize_spreadsheet_cell(c.get("label") or c.get("field")) for c in cols])
                     for i, r in enumerate(receipts, 1):
-                        writer.writerow([i if c.get("field") == "row_num" else r.get(c.get("field"), "")
-                                         for c in cols])
+                        writer.writerow([
+                            i if c.get("field") == "row_num" else sanitize_spreadsheet_cell(r.get(c.get("field"), ""))
+                            for c in cols
+                        ])
                     buf = io.BytesIO(text.getvalue().encode("utf-8-sig"))
         except HTTPException:
             raise

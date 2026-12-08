@@ -1,16 +1,19 @@
 """Receipt CRUD + query + delete + status endpoints."""
 
+import sys
+from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from config import DATA_DIR
 from database.connection import get_db
 from models.schemas import ReceiptUpdate, ReceiptResponse, QueryResult, EditRecord
 from services.receipt_service import (
     update_receipt, get_receipt, get_receipt_edits,
-    update_receipt_status, delete_receipt, delete_receipt_image, bulk_delete_receipts,
+    update_receipt_status, update_receipt_from_ocr,
+    delete_receipt, delete_receipt_image, bulk_delete_receipts,
     insert_receipt,
 )
 from services.query_engine import query_receipts
@@ -36,7 +39,16 @@ def list_receipts(
             hostel_no=hostel_no, batch_id=batch_id, category=category,
             date_from=date_from, date_to=date_to,
         )
-        return {"count": count, "receipts": results}
+        # One malformed row (bad date/number from an old import) used to fail
+        # validation for the whole list, so the UI showed no receipts at all.
+        # Validate row by row and drop only the bad ones.
+        valid = []
+        for r in results:
+            try:
+                valid.append(ReceiptResponse.model_validate(r))
+            except ValidationError as e:
+                print(f"Skipping malformed receipt id={r.get('id')}: {e}", file=sys.stderr)
+        return {"count": len(valid), "receipts": valid}
 
 
 @router.get("/{receipt_id}", response_model=ReceiptResponse)
@@ -111,6 +123,7 @@ def bulk_delete(body: BulkDeleteRequest):
 @router.post("/retry-ocr")
 def retry_failed_ocr():
     """Re-run OCR on all receipts that previously failed."""
+    data_root = Path(DATA_DIR).resolve()
     with get_db() as conn:
         rows = conn.execute(
             "SELECT id, batch_id, image_path FROM receipts "
@@ -120,46 +133,25 @@ def retry_failed_ocr():
         retried = 0
         errors = []
         for row in rows:
-            rid, batch_id, image_path = row["id"], row["batch_id"], row["image_path"]
-            abs_path = DATA_DIR / image_path
-            if not abs_path.exists():
+            rid, image_path = row["id"], row["image_path"]
+            if not image_path:
+                errors.append({"id": rid, "error": "No image path recorded"})
+                continue
+
+            abs_path = (data_root / image_path).resolve()
+            if not abs_path.is_relative_to(data_root) or not abs_path.is_file():
                 errors.append({"id": rid, "error": "Image file not found"})
                 continue
 
             try:
                 fields = process_receipt_image(str(abs_path))
+                update_receipt_from_ocr(conn, rid, fields)
+                conn.commit()  # keep each fixed receipt even if a later one fails
             except Exception as e:
+                conn.rollback()
                 errors.append({"id": rid, "error": str(e)})
                 continue
 
-            hostel_no = None
-            if fields.get("hostel_number"):
-                try:
-                    hostel_no = int(fields["hostel_number"])
-                except (ValueError, TypeError):
-                    pass
-
-            conn.execute(
-                """UPDATE receipts SET
-                    vendor = ?, date = ?, invoice_no = ?,
-                    amount = ?, tax = ?, total = ?,
-                    hostel_no = ?, account_no = ?, ifsc = ?,
-                    status = 'extracted', remarks = NULL,
-                    updated_at = CURRENT_TIMESTAMP
-                WHERE id = ?""",
-                (
-                    fields.get("vendor_name"),
-                    fields.get("date"),
-                    fields.get("invoice_number"),
-                    fields.get("sub_total"),
-                    fields.get("total_tax"),
-                    fields.get("grand_total"),
-                    hostel_no,
-                    fields.get("account_number"),
-                    fields.get("ifsc_code"),
-                    rid,
-                ),
-            )
             retried += 1
 
         return {"retried": retried, "errors": errors}

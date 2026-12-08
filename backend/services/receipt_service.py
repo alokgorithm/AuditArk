@@ -62,29 +62,66 @@ def check_duplicate(conn: sqlite3.Connection, image_hash: str) -> dict | None:
     return dict(row) if row else None
 
 
-def insert_receipt(conn: sqlite3.Connection, data: dict) -> int:
-    """Insert a single receipt and run vendor normalization. Returns receipt id."""
-    normalized = normalize_vendor(conn, data.get("vendor"))
-    status = data.get("status", "extracted")
-
-    # Merge existing extra_fields and flat extra fields
+def _build_extra_fields_json(data: dict) -> str | None:
     extra_fields = data.get("extra_fields")
     extra_data = {}
     if extra_fields:
         if isinstance(extra_fields, str):
             try:
-                import json
                 extra_data = json.loads(extra_fields)
             except Exception:
                 pass
         elif isinstance(extra_fields, dict):
-            extra_data = extra_fields
+            extra_data = dict(extra_fields)
 
     for f in EXTRA_FIELDS:
         if f in data and data[f] is not None:
             extra_data[f] = data[f]
 
-    extra_fields_json = json.dumps(extra_data) if extra_data else None
+    return json.dumps(extra_data) if extra_data else None
+
+
+def receipt_data_from_ocr(fields: dict) -> dict:
+    """Convert raw ocr_service fields into receipt column + extra_fields dict."""
+    hostel_no = None
+    if fields.get("hostel_number"):
+        try:
+            hostel_no = int(fields["hostel_number"])
+        except (ValueError, TypeError):
+            pass
+
+    payload = {
+        "vendor": fields.get("vendor_name"),
+        "date": fields.get("date"),
+        "invoice_no": fields.get("invoice_number"),
+        "amount": fields.get("sub_total"),
+        "tax": fields.get("total_tax"),
+        "total": fields.get("grand_total"),
+        "category": fields.get("category"),
+        "hostel_no": hostel_no,
+        "account_no": fields.get("account_number"),
+        "ifsc": fields.get("ifsc_code"),
+        "confidence": fields.get("confidence"),
+        "gstin": fields.get("gstin"),
+        "pan": fields.get("pan"),
+        "currency": fields.get("currency"),
+        "payment_method": fields.get("payment_method"),
+        "due_date": fields.get("due_date"),
+        "discount": fields.get("discount"),
+        "po_number": fields.get("po_number"),
+        "place_of_supply": fields.get("place_of_supply"),
+    }
+    for f in EXTRA_FIELDS:
+        if f in fields and fields[f] is not None:
+            payload[f] = fields[f]
+    return payload
+
+
+def insert_receipt(conn: sqlite3.Connection, data: dict) -> int:
+    """Insert a single receipt and run vendor normalization. Returns receipt id."""
+    normalized = normalize_vendor(conn, data.get("vendor"))
+    status = data.get("status", "extracted")
+    extra_fields_json = _build_extra_fields_json(data)
 
     conn.execute(
         """INSERT INTO receipts
@@ -216,6 +253,49 @@ def update_receipt(conn: sqlite3.Connection, receipt_id: int, updates: dict) -> 
         )
 
     return get_receipt(conn, receipt_id)
+
+
+def update_receipt_from_ocr(conn: sqlite3.Connection, receipt_id: int, ocr_fields: dict) -> None:
+    """Populate all extracted OCR fields, normalized_vendor, confidence, and extra_fields on retry."""
+    data = receipt_data_from_ocr(ocr_fields)
+    normalized = normalize_vendor(conn, data.get("vendor"))
+    extra_fields_json = _build_extra_fields_json(data)
+    conn.execute(
+        """UPDATE receipts SET
+            vendor = ?, normalized_vendor = ?, date = ?, invoice_no = ?,
+            amount = ?, tax = ?, total = ?, category = ?,
+            hostel_no = ?, account_no = ?, ifsc = ?,
+            confidence = ?, gstin = ?, pan = ?, currency = ?,
+            payment_method = ?, due_date = ?, discount = ?,
+            po_number = ?, place_of_supply = ?, extra_fields = ?,
+            status = 'extracted', remarks = NULL,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?""",
+        (
+            data.get("vendor"),
+            normalized,
+            _parse_ocr_date(data.get("date")),
+            data.get("invoice_no"),
+            _safe_float(data.get("amount")),
+            _safe_float(data.get("tax")),
+            _safe_float(data.get("total")),
+            data.get("category"),
+            data.get("hostel_no"),
+            data.get("account_no"),
+            data.get("ifsc"),
+            _safe_float(data.get("confidence")),
+            data.get("gstin"),
+            data.get("pan"),
+            data.get("currency"),
+            data.get("payment_method"),
+            _parse_ocr_date(data.get("due_date")),
+            _safe_float(data.get("discount")),
+            data.get("po_number"),
+            data.get("place_of_supply"),
+            extra_fields_json,
+            receipt_id,
+        ),
+    )
 
 
 def update_receipt_status(conn: sqlite3.Connection, receipt_id: int, status: str) -> dict:

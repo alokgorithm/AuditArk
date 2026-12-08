@@ -2,6 +2,33 @@
 /// without it, so other programs and web pages can't use the local API.
 struct ApiToken(String);
 
+#[derive(Clone, serde::Serialize)]
+struct ApiConfigSnapshot {
+    token: String,
+    port: u16,
+    packaged: bool,
+    spawn_error: Option<String>,
+}
+
+struct ApiConfigState(std::sync::Mutex<ApiConfigSnapshot>);
+
+#[tauri::command]
+fn get_api_config(state: tauri::State<ApiConfigState>) -> ApiConfigSnapshot {
+    state.0.lock().map(|g| g.clone()).unwrap_or_else(|_| ApiConfigSnapshot {
+        token: String::new(),
+        port: 8741,
+        packaged: false,
+        spawn_error: Some("Failed to read desktop API configuration".to_string()),
+    })
+}
+
+fn pick_free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .map(|addr| addr.port())
+        .unwrap_or(8741)
+}
+
 fn generate_api_token() -> String {
     let mut bytes = [0u8; 32];
     getrandom::getrandom(&mut bytes).expect("failed to generate API token");
@@ -66,13 +93,106 @@ fn spawn_log_reader<R: std::io::Read + Send + 'static>(
     });
 }
 
+/// The spawned backend. Killed explicitly on app exit (Tauri does not reliably
+/// drop managed state when the process exits), and also tied to a Windows Job
+/// Object so the OS kills it even if this app crashes or is force-closed.
+struct BackendProcess(std::sync::Mutex<Option<std::process::Child>>);
+
+impl BackendProcess {
+    fn kill(&self) {
+        if let Ok(mut guard) = self.0.lock() {
+            if let Some(mut child) = guard.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+}
+
+impl Drop for BackendProcess {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
+/// Put the child in a job object that kills it when our last handle to the
+/// job closes, i.e. when this process ends for any reason. The job handle is
+/// intentionally never closed by us.
+#[cfg(windows)]
+fn bind_child_to_app_lifetime(child: &std::process::Child) -> Result<(), String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return Err(format!("CreateJobObjectW failed: {}", std::io::Error::last_os_error()));
+        }
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &info as *const _ as *const core::ffi::c_void,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        ) == 0
+        {
+            return Err(format!("SetInformationJobObject failed: {}", std::io::Error::last_os_error()));
+        }
+        if AssignProcessToJobObject(job, child.as_raw_handle() as _) == 0 {
+            return Err(format!("AssignProcessToJobObject failed: {}", std::io::Error::last_os_error()));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn bind_child_to_app_lifetime(_child: &std::process::Child) -> Result<(), String> {
+    Ok(()) // the backend's own parent-PID watchdog covers other platforms
+}
+
+struct LogDir(std::sync::Mutex<Option<std::path::PathBuf>>);
+
+/// Open the folder holding backend.log, for the "engine problem" screens.
+#[tauri::command]
+fn open_logs_dir(state: tauri::State<LogDir>) -> Result<String, String> {
+    let dir = state
+        .0
+        .lock()
+        .map_err(|_| "log dir lock poisoned".to_string())?
+        .clone()
+        .ok_or_else(|| "Log folder is not known yet".to_string())?;
+    #[cfg(windows)]
+    let opener = "explorer";
+    #[cfg(target_os = "macos")]
+    let opener = "open";
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let opener = "xdg-open";
+    std::process::Command::new(opener)
+        .arg(&dir)
+        .spawn()
+        .map_err(|e| format!("Could not open {:?}: {}", dir, e))?;
+    Ok(dir.to_string_lossy().into_owned())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let api_token = generate_api_token();
+    let api_config = ApiConfigState(std::sync::Mutex::new(ApiConfigSnapshot {
+        token: api_token.clone(),
+        port: 8741,
+        packaged: false,
+        spawn_error: None,
+    }));
 
     tauri::Builder::default()
         .manage(ApiToken(api_token.clone()))
-        .invoke_handler(tauri::generate_handler![get_api_token])
+        .manage(api_config)
+        .manage(LogDir(std::sync::Mutex::new(None)))
+        .invoke_handler(tauri::generate_handler![get_api_token, get_api_config, open_logs_dir])
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
@@ -116,12 +236,25 @@ pub fn run() {
             let log_dir = app_local.join("logs");
             std::fs::create_dir_all(&log_dir).ok();
             let log_file = log_dir.join("backend.log");
+            if let Ok(mut d) = app.state::<LogDir>().0.lock() {
+                *d = Some(log_dir.clone());
+            }
 
             if backend_exe.exists() {
+                // Allocate a free ephemeral loopback port so stale backend processes or
+                // dev servers on 8741 cannot hijack the packaged desktop session.
+                let port = pick_free_port();
+                if let Ok(mut cfg) = app.state::<ApiConfigState>().0.lock() {
+                    cfg.port = port;
+                    cfg.packaged = true;
+                }
+
                 let mut cmd = Command::new(&backend_exe);
                 cmd.env("RPP_DATA_DIR", data_dir.to_str().unwrap_or(""))
-                   .env("RPP_PORT", "8741")
+                   .env("RPP_PORT", port.to_string())
                    .env("RPP_API_TOKEN", &api_token)
+                   // Lets the backend exit on its own if this app dies.
+                   .env("RPP_PARENT_PID", std::process::id().to_string())
                    .stdout(Stdio::piped())
                    .stderr(Stdio::piped());
 
@@ -151,7 +284,7 @@ pub fn run() {
                             .map(|f| std::sync::Arc::new(Mutex::new(f)));
                         if let Some(log) = &log {
                             if let Ok(mut f) = log.lock() {
-                                let _ = writeln!(f, "\n===== AuditArk backend started (unix time {}) =====", unix_time());
+                                let _ = writeln!(f, "\n===== AuditArk backend started on port {} (unix time {}) =====", port, unix_time());
                             }
                         }
                         if let Some(stdout) = child.stdout.take() {
@@ -161,22 +294,25 @@ pub fn run() {
                             spawn_log_reader(stderr, log.clone());
                         }
 
-                        struct BackendProcess(Mutex<std::process::Child>);
-                        impl Drop for BackendProcess {
-                            fn drop(&mut self) {
-                                if let Ok(mut c) = self.0.lock() {
-                                    let _ = c.kill();
-                                    let _ = c.wait();
+                        if let Err(e) = bind_child_to_app_lifetime(&child) {
+                            // Not fatal: exit handler + backend watchdog still apply.
+                            eprintln!("Could not bind backend to app lifetime: {}", e);
+                            if let Some(log) = &log {
+                                if let Ok(mut f) = log.lock() {
+                                    let _ = writeln!(f, "WARN: {}", e);
                                 }
                             }
                         }
 
-                        app.manage(BackendProcess(Mutex::new(child)));
+                        app.manage(BackendProcess(Mutex::new(Some(child))));
                     }
                     Err(e) => {
                         let msg = format!("Failed to start backend: {}\nPath: {:?}", e, backend_exe);
                         eprintln!("{}", msg);
                         let _ = std::fs::write(&log_file, &msg);
+                        if let Ok(mut cfg) = app.state::<ApiConfigState>().0.lock() {
+                            cfg.spawn_error = Some(msg);
+                        }
                     }
                 }
             } else {
@@ -190,6 +326,16 @@ pub fn run() {
 
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            // Stop the backend when the app exits, so it can't linger on and
+            // serve the next session with a stale token.
+            if let tauri::RunEvent::Exit = event {
+                use tauri::Manager;
+                if let Some(backend) = app.try_state::<BackendProcess>() {
+                    backend.kill();
+                }
+            }
+        });
 }

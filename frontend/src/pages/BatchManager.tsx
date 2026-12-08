@@ -4,10 +4,11 @@ import { useBatches, useCreateBatch, useDeleteBatch } from '../hooks/useBatches'
 import { FolderPlus, X, Eye, Upload, Trash2 } from 'lucide-react';
 import { formatDate } from '../utils/formatters';
 import { useModal } from '../components/modal/useModal';
+import QueryErrorBanner from '../components/QueryErrorBanner';
 
 export default function BatchManager() {
   const navigate = useNavigate();
-  const { data: batches, isLoading } = useBatches();
+  const { data: batches, isLoading, isError, error, refetch } = useBatches();
   const createBatch = useCreateBatch();
   const deleteBatch = useDeleteBatch();
   const { openConfirm } = useModal();
@@ -94,6 +95,16 @@ export default function BatchManager() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6">
+        {isError ? (
+          <div className="col-span-full">
+            <QueryErrorBanner
+              title="Failed to load batches"
+              error={error}
+              onRetry={() => void refetch()}
+            />
+          </div>
+        ) : (
+          <>
         {batches?.map(batch => {
           const count = batch.receipt_count ?? 0;
 
@@ -168,6 +179,8 @@ export default function BatchManager() {
               Create your first batch
             </button>
           </div>
+        )}
+          </>
         )}
       </div>
 

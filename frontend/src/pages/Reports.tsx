@@ -7,6 +7,7 @@ import { apiClient } from '../api/client';
 import { useModal } from '../components/modal/useModal';
 import { useToast } from '../hooks/useToast';
 import { saveBytes } from '../utils/saveFile';
+import QueryErrorBanner from '../components/QueryErrorBanner';
 
 type ReportType = 'vendor' | 'monthly' | 'hostel' | 'yearly';
 
@@ -38,6 +39,14 @@ export default function Reports() {
   };
 
   const currentLoading = vendorReport.isFetching || monthlyReport.isFetching || hostelReport.isFetching || yearlyReport.isFetching;
+  const activeReport =
+    reportType === 'vendor'
+      ? vendorReport
+      : reportType === 'monthly'
+        ? monthlyReport
+        : reportType === 'hostel'
+          ? hostelReport
+          : yearlyReport;
 
   const handleExport = async (format: 'pdf' | 'excel') => {
     if (!isFormValid()) {
@@ -149,6 +158,12 @@ export default function Reports() {
           <div className="flex justify-center items-center h-48 text-slate-400 font-medium border-2 border-dashed border-slate-200 rounded-xl p-8">
             Fill all required fields to preview the report.
           </div>
+        ) : activeReport.isError ? (
+          <QueryErrorBanner
+            title="Failed to load report data"
+            error={activeReport.error}
+            onRetry={() => void activeReport.refetch()}
+          />
         ) : (
           <>
             {/* VENDOR REPORT */}

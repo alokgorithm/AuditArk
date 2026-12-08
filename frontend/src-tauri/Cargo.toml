@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "2.1.1"
+version = "2.1.2"
 description = "AuditArk - Offline Financial Ledger System"
 authors = ["AuditArk"]
 license = ""
@@ -29,3 +29,6 @@ tauri-plugin-fs = "2"
 getrandom = "0.2"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }

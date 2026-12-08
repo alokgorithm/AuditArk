@@ -1,14 +1,45 @@
 """Upload handling — images, ZIPs, CSVs. Runs OCR, detects duplicates."""
 
-import os
+import io
 import sqlite3
 import zipfile
-import tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+
+from fastapi import HTTPException, UploadFile
 
 from config import IMAGES_DIR, IMAGE_EXTENSIONS
-from services.receipt_service import insert_receipt, bulk_import_csv, compute_image_hash, check_duplicate
+from services.receipt_service import (
+    insert_receipt,
+    bulk_import_csv,
+    compute_image_hash,
+    check_duplicate,
+    receipt_data_from_ocr,
+)
 from services.ocr_service import process_receipt_image, process_receipt_pdf
+
+MAX_UPLOAD_IMAGE_BYTES = 25 * 1024 * 1024
+MAX_UPLOAD_PDF_BYTES = 25 * 1024 * 1024
+MAX_UPLOAD_CSV_BYTES = 10 * 1024 * 1024
+MAX_UPLOAD_ZIP_BYTES = 100 * 1024 * 1024
+MAX_ZIP_FILES = 500
+MAX_ZIP_ENTRY_BYTES = 25 * 1024 * 1024
+MAX_ZIP_TOTAL_BYTES = 250 * 1024 * 1024
+
+
+async def read_upload_limited(upload: UploadFile, max_bytes: int, label: str = "file") -> bytes:
+    """Read an uploaded file in bounded chunks, failing fast with 413 if oversized."""
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await upload.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            limit_mb = max_bytes // (1024 * 1024)
+            raise HTTPException(status_code=413, detail=f"{label} exceeds maximum size of {limit_mb} MB")
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 def _ensure_batch_dir(batch_id: int) -> Path:
@@ -68,28 +99,14 @@ def _process_image_with_ocr(
         })
         return {"status": "ocr_failed", "error": str(e), "file": original_name}
 
-    hostel_no = None
-    if fields.get("hostel_number"):
-        try:
-            hostel_no = int(fields["hostel_number"])
-        except (ValueError, TypeError):
-            pass
-
-    insert_receipt(conn, {
+    payload = receipt_data_from_ocr(fields)
+    payload.update({
         "batch_id": batch_id,
-        "vendor": fields.get("vendor_name"),
-        "date": fields.get("date"),
-        "invoice_no": fields.get("invoice_number"),
-        "amount": fields.get("sub_total"),
-        "tax": fields.get("total_tax"),
-        "total": fields.get("grand_total"),
-        "hostel_no": hostel_no,
-        "account_no": fields.get("account_number"),
-        "ifsc": fields.get("ifsc_code"),
         "image_path": rel_path,
         "image_hash": image_hash,
         "status": "extracted",
     })
+    insert_receipt(conn, payload)
 
     return {"status": "ok", "file": original_name, "vendor": fields.get("vendor_name")}
 
@@ -117,8 +134,9 @@ def process_uploaded_files(
                 result["csv_receipts"] += count
 
             elif ext == ".zip":
-                zip_count = _process_zip(conn, batch_id, content, result)
-                result["zip_images"] += zip_count
+                # _process_zip counts into result itself, so images committed
+                # before a later bad entry are still reported.
+                _process_zip(conn, batch_id, content, result)
 
             elif ext == ".pdf":
                 # Store the rendered pages as the receipt image; fields come from
@@ -160,40 +178,99 @@ def process_uploaded_files(
                 result["errors"].append(f"Unsupported file type: {filename}")
 
         except Exception as e:
+            # Undo only this file's uncommitted rows; earlier files stay saved.
+            conn.rollback()
             result["errors"].append(f"{filename}: {str(e)}")
+        else:
+            # Commit after every file so a crash or app close part-way through a
+            # large batch keeps everything already processed.
+            conn.commit()
 
     return result
+
+
+def _validate_zip_member(info: zipfile.ZipInfo) -> str | None:
+    """Validate a ZIP member path against Zip Slip and symlinks. Returns normalized POSIX path or None for dirs."""
+    if (info.external_attr >> 16) & 0o170000 == 0o120000:
+        raise ValueError(f"Unsafe symlink entry in ZIP: {info.filename}")
+    raw = info.filename
+    if "\x00" in raw or raw.startswith(("/", "\\")) or ":" in raw:
+        raise ValueError(f"Unsafe path in ZIP: {info.filename}")
+    posix = raw.replace("\\", "/")
+    parts = PurePosixPath(posix).parts
+    if any(p in ("", ".", "..") for p in parts):
+        if not (info.is_dir() and posix.endswith("/") and ".." not in parts):
+            raise ValueError(f"Unsafe path traversal in ZIP: {info.filename}")
+    if info.is_dir():
+        return None
+    return posix
+
+
+def _read_zip_member_bounded(zf: zipfile.ZipFile, info: zipfile.ZipInfo, remaining_budget: int) -> bytes:
+    """Stream-read a ZIP entry up to MAX_ZIP_ENTRY_BYTES and remaining archive budget."""
+    cap = min(MAX_ZIP_ENTRY_BYTES, remaining_budget)
+    if info.file_size > cap:
+        raise ValueError(f"ZIP entry '{info.filename}' exceeds uncompressed safety limit")
+    chunks: list[bytes] = []
+    read_total = 0
+    with zf.open(info, "r") as src:
+        while True:
+            chunk = src.read(64 * 1024)
+            if not chunk:
+                break
+            read_total += len(chunk)
+            if read_total > cap:
+                raise ValueError(f"ZIP entry '{info.filename}' exceeds uncompressed safety limit")
+            chunks.append(chunk)
+    return b"".join(chunks)
 
 
 def _process_zip(
     conn: sqlite3.Connection, batch_id: int, zip_bytes: bytes, result: dict
 ) -> int:
+    if len(zip_bytes) > MAX_UPLOAD_ZIP_BYTES:
+        raise ValueError("ZIP file exceeds maximum allowed size")
+
     count = 0
-    with tempfile.TemporaryDirectory() as tmpdir:
-        zip_path = Path(tmpdir) / "upload.zip"
-        zip_path.write_bytes(zip_bytes)
+    with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+        infos = zf.infolist()
+        if len(infos) > MAX_ZIP_FILES:
+            raise ValueError(f"ZIP contains too many entries (max {MAX_ZIP_FILES})")
 
-        with zipfile.ZipFile(zip_path, "r") as zf:
-            zf.extractall(tmpdir)
+        valid_entries: list[tuple[str, zipfile.ZipInfo]] = []
+        for info in infos:
+            norm = _validate_zip_member(info)
+            if norm is not None:
+                valid_entries.append((norm, info))
 
-        for root, _dirs, filenames in os.walk(tmpdir):
-            for fname in sorted(filenames):
-                fpath = Path(root) / fname
-                if fpath.suffix.lower() in IMAGE_EXTENSIONS:
-                    img_bytes = fpath.read_bytes()
-                    img_hash = compute_image_hash(img_bytes)
-                    existing = check_duplicate(conn, img_hash)
-                    if existing:
-                        result["duplicates"].append({
-                            "file": fname,
-                            "existing_receipt_id": existing["id"],
-                            "existing_batch_id": existing["batch_id"],
-                        })
-                        continue
+        valid_entries.sort(key=lambda item: item[0])
+        total_uncompressed = 0
+        for norm, info in valid_entries:
+            suffix = Path(norm).suffix.lower()
+            if suffix not in IMAGE_EXTENSIONS:
+                continue
 
-                    abs_path = _save_image(batch_id, fname, img_bytes)
-                    ocr_result = _process_image_with_ocr(conn, batch_id, abs_path, fname, img_hash)
-                    count += 1
-                    result["ocr_details"].append(ocr_result)
+            img_bytes = _read_zip_member_bounded(
+                zf, info, MAX_ZIP_TOTAL_BYTES - total_uncompressed
+            )
+            total_uncompressed += len(img_bytes)
+
+            fname = safe_filename(Path(norm).name)
+            img_hash = compute_image_hash(img_bytes)
+            existing = check_duplicate(conn, img_hash)
+            if existing:
+                result["duplicates"].append({
+                    "file": fname,
+                    "existing_receipt_id": existing["id"],
+                    "existing_batch_id": existing["batch_id"],
+                })
+                continue
+
+            abs_path = _save_image(batch_id, fname, img_bytes)
+            ocr_result = _process_image_with_ocr(conn, batch_id, abs_path, fname, img_hash)
+            conn.commit()  # keep each OCR'd image even if a later entry fails
+            count += 1
+            result["zip_images"] += 1
+            result["ocr_details"].append(ocr_result)
 
     return count

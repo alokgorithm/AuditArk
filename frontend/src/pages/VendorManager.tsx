@@ -3,9 +3,10 @@ import { useVendors, useMergeVendors } from '../hooks/useVendors';
 import { DataTable } from '../components/DataTable';
 import type { Vendor } from '../types';
 import { useModal } from '../components/modal/useModal';
+import QueryErrorBanner from '../components/QueryErrorBanner';
 
 export default function VendorManager() {
-  const { data: vendors, isLoading } = useVendors();
+  const { data: vendors, isLoading, isError, error, refetch } = useVendors();
   const mergeVendors = useMergeVendors();
   const { openConfirm } = useModal();
   
@@ -78,7 +79,15 @@ export default function VendorManager() {
       </div>
 
       <div className="flex-1 overflow-auto rounded-xl">
-        <DataTable data={vendors || []} columns={columns} isLoading={isLoading} />
+        {isError ? (
+          <QueryErrorBanner
+            title="Failed to load vendors"
+            error={error}
+            onRetry={() => void refetch()}
+          />
+        ) : (
+          <DataTable data={vendors || []} columns={columns} isLoading={isLoading} />
+        )}
       </div>
 
       {isMergeModalOpen && (

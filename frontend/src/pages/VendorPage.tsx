@@ -5,9 +5,10 @@ import { useCreateVendor, useDeleteVendor, useUpdateVendor, useVendors } from '.
 import type { Vendor } from '../types';
 import { useModal } from '../components/modal/useModal';
 import { useToast } from '../hooks/useToast';
+import QueryErrorBanner from '../components/QueryErrorBanner';
 
 const VendorPage = () => {
-  const { data: vendors = [], isLoading } = useVendors();
+  const { data: vendors = [], isLoading, isError, error, refetch } = useVendors();
   const createVendor = useCreateVendor();
   const updateVendor = useUpdateVendor();
   const deleteVendor = useDeleteVendor();
@@ -47,6 +48,12 @@ const VendorPage = () => {
 
       {isLoading ? (
         <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-slate-500">Loading vendors...</div>
+      ) : isError ? (
+        <QueryErrorBanner
+          title="Failed to load vendors"
+          error={error}
+          onRetry={() => void refetch()}
+        />
       ) : (
         <div className="min-h-0 flex-1">
           <VendorTable

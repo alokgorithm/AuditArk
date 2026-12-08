@@ -64,7 +64,6 @@ def _seed_default_settings(conn):
             "INSERT INTO user_settings (key, value) VALUES (?, ?)",
             ("field_config", json.dumps(default_config)),
         )
-        conn.commit()
         print("  Seeded default field configuration.")
 
 
@@ -296,8 +295,6 @@ def _run_migrations(conn):
             conn.execute("ALTER TABLE export_templates ADD COLUMN source_file TEXT")
             print("  Migration: added 'source_file' column to export_templates")
 
-    conn.commit()
-
 
 def _upgrade_system_templates(conn):
     """Rewrite built-in templates to the current definitions, once per version.
@@ -440,6 +437,5 @@ def _seed_system_templates(conn):
                     tpl.get("is_double_page", 0)
                 )
             )
-        conn.commit()
         print("  Seeded default system templates.")
 

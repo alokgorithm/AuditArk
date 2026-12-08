@@ -14,6 +14,7 @@ import { API_BASE, withToken } from '../api/client';
 import { useModal } from '../components/modal/useModal';
 import { useFieldConfig } from '../hooks/useSettings';
 import AccuracyPill from '../components/AccuracyPill';
+import QueryErrorBanner from '../components/QueryErrorBanner';
 
 // ───── Inline Editable Field (click-to-edit, no icon) ─────
 
@@ -205,7 +206,7 @@ export default function ReceiptDetail() {
   const navigate = useNavigate();
   const receiptId = id ? parseInt(id) : undefined;
 
-  const { data: receipt, isLoading } = useReceipt(receiptId);
+  const { data: receipt, isLoading, isError, error, refetch } = useReceipt(receiptId);
   const { data: edits } = useReceiptEdits(receiptId);
   const updateReceipt = useUpdateReceipt();
   const updateStatus = useUpdateStatus();
@@ -350,6 +351,15 @@ export default function ReceiptDetail() {
   if (isLoading) return (
     <div className="flex-1 flex justify-center items-center">
       <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-primary"></div>
+    </div>
+  );
+  if (isError) return (
+    <div className="p-8">
+      <QueryErrorBanner
+        title="Failed to load receipt"
+        error={error}
+        onRetry={() => void refetch()}
+      />
     </div>
   );
   if (!receipt) return <div className="p-8 text-center text-red-500">Receipt not found</div>;

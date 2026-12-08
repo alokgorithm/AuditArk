@@ -7,6 +7,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, numbers
 from openpyxl.utils import get_column_letter
 
+from services.export_safety import sanitize_spreadsheet_cell
 from services.query_engine import query_receipts
 from database.connection import get_db
 from services.settings_service import get_field_config
@@ -115,7 +116,7 @@ def generate_excel(conn: sqlite3.Connection, **filters) -> io.BytesIO:
     for r in receipts:
         row_data = []
         for col in raw_columns:
-            row_data.append(r.get(col))
+            row_data.append(sanitize_spreadsheet_cell(r.get(col)))
         ws.append(row_data)
 
     _apply_alt_rows(ws, 2, len(receipts) + 1, len(headers))
@@ -140,7 +141,7 @@ def generate_excel(conn: sqlite3.Connection, **filters) -> io.BytesIO:
     row_num = 2
     for v in sorted(vendor_agg.keys()):
         d = vendor_agg[v]
-        ws2.append([v, round(d["amount"], 2), round(d["tax"], 2), round(d["total"], 2), d["count"]])
+        ws2.append([sanitize_spreadsheet_cell(v), round(d["amount"], 2), round(d["tax"], 2), round(d["total"], 2), d["count"]])
         row_num += 1
     _apply_alt_rows(ws2, 2, row_num - 1, 5)
     _format_currency_cols(ws2, [2, 3, 4], 2, row_num - 1)
@@ -160,7 +161,7 @@ def generate_excel(conn: sqlite3.Connection, **filters) -> io.BytesIO:
     _style_header(ws3, 3)
     row_num = 2
     for c in sorted(cat_agg.keys()):
-        ws3.append([c, round(cat_agg[c]["total"], 2), cat_agg[c]["count"]])
+        ws3.append([sanitize_spreadsheet_cell(c), round(cat_agg[c]["total"], 2), cat_agg[c]["count"]])
         row_num += 1
     _apply_alt_rows(ws3, 2, row_num - 1, 3)
     _format_currency_cols(ws3, [2], 2, row_num - 1)
@@ -191,7 +192,14 @@ def generate_excel(conn: sqlite3.Connection, **filters) -> io.BytesIO:
         grand = 0
         for i, v in enumerate(sorted(hostel_data[h].keys()), 1):
             d = hostel_data[h][v]
-            ws_h.append([i, v, d["account_no"], d["ifsc"], round(d["total"], 2), d["remarks"]])
+            ws_h.append([
+                i,
+                sanitize_spreadsheet_cell(v),
+                sanitize_spreadsheet_cell(d["account_no"]),
+                sanitize_spreadsheet_cell(d["ifsc"]),
+                round(d["total"], 2),
+                sanitize_spreadsheet_cell(d["remarks"]),
+            ])
             grand += d["total"]
             row_num += 1
         # Total row

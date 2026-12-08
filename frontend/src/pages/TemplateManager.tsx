@@ -17,6 +17,7 @@ import { useModal } from '../components/modal/useModal';
 import { useToast } from '../hooks/useToast';
 import { API_BASE, apiClient, withToken } from '../api/client';
 import { saveBytes } from '../utils/saveFile';
+import QueryErrorBanner from '../components/QueryErrorBanner';
 
 type CategoryFilter = 'all' | TemplateCategory;
 
@@ -29,7 +30,7 @@ const thumbnailUrl = (tpl: ExportTemplate, width: number) =>
 export default function TemplateManager() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { data: templates = [], isLoading } = useTemplates();
+  const { data: templates = [], isLoading, isError, error, refetch } = useTemplates();
   const deleteTemplate = useDeleteTemplate();
   const duplicateTemplate = useDuplicateTemplate();
   const setDefaultTemplate = useSetDefaultTemplate();
@@ -177,6 +178,12 @@ export default function TemplateManager() {
           <div className="w-10 h-10 border-4 border-t-transparent border-[#1F4E79] rounded-full animate-spin"></div>
           <span className="text-slate-500 text-sm font-medium">Loading templates...</span>
         </div>
+      ) : isError ? (
+        <QueryErrorBanner
+          title="Failed to load templates"
+          error={error}
+          onRetry={() => void refetch()}
+        />
       ) : (
         <div className="flex flex-col gap-8 flex-1">
           {/* My Templates */}

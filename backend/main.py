@@ -1,20 +1,7 @@
 """AuditArk — FastAPI backend entry point."""
 
-import os
 import sys
 from pathlib import Path
-
-# Fix onnxruntime DLL loading in PyInstaller bundles.
-# The pyd needs onnxruntime.dll from the capi dir, but PyInstaller doesn't
-# add subpackage dirs to the DLL search path automatically.
-if sys.platform == "win32" and getattr(sys, "frozen", False):
-    _meipass = getattr(sys, "_MEIPASS", None)
-    if _meipass:
-        _ort_capi = os.path.join(_meipass, "onnxruntime", "capi")
-        if os.path.isdir(_ort_capi):
-            os.add_dll_directory(_ort_capi)
-            # Also add to PATH as fallback for older DLL resolution
-            os.environ["PATH"] = _ort_capi + os.pathsep + os.environ.get("PATH", "")
 
 import hmac
 import threading
@@ -29,6 +16,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from config import HOST, PORT, DATA_DIR, BRAND_DIR, API_TOKEN, CORS_ORIGINS, CORS_ORIGIN_REGEX, ALLOWED_HOSTS
+from database.connection import get_connection
 from database.init_db import init_db
 from services.backup_service import auto_backup_if_due
 from routes.batches import router as batches_router
@@ -42,18 +30,32 @@ from routes.settings import router as settings_router
 from routes.templates import router as templates_router
 from routes.backups import router as backups_router
 from routes.license import router as license_router
+from routes.stats import router as stats_router
 
 
 # Track startup readiness
 _db_ready = False
+_db_error: str | None = None
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Initialize database on app startup."""
-    global _db_ready
-    init_db()
-    _db_ready = True
+    global _db_ready, _db_error
+    try:
+        init_db()
+        conn = get_connection()
+        try:
+            conn.execute("SELECT 1").fetchone()
+        finally:
+            conn.close()
+        _db_error = None
+        _db_ready = True
+    except Exception as e:
+        _db_ready = False
+        _db_error = str(e)
+        print(f"Database initialization failed: {e}", file=sys.stderr)
+        raise
     # Daily automatic backup, in the background so startup isn't delayed.
     threading.Thread(target=_auto_backup, daemon=True).start()
     yield
@@ -68,7 +70,7 @@ def _auto_backup():
 
 app = FastAPI(
     title="AuditArk",
-    version="2.1.0",
+    version="2.1.2",
     description="Offline Financial Data & Reporting Engine",
     lifespan=lifespan,
 )
@@ -88,6 +90,16 @@ async def require_api_token(request: Request, call_next):
         supplied = request.headers.get("x-api-token") or request.query_params.get("token") or ""
         if not hmac.compare_digest(supplied.encode(), API_TOKEN.encode()):
             return JSONResponse({"detail": "Unauthorized"}, status_code=401)
+    if request.url.path.startswith("/data"):
+        import posixpath
+        norm = posixpath.normpath(request.url.path)
+        if (
+            norm == "/data/receipts.db"
+            or norm.startswith("/data/receipts.db-")
+            or norm == "/data/backups"
+            or norm.startswith("/data/backups/")
+        ):
+            return JSONResponse({"detail": "Forbidden"}, status_code=403)
     return await call_next(request)
 
 
@@ -113,6 +125,7 @@ app.include_router(settings_router)
 app.include_router(templates_router)
 app.include_router(backups_router)
 app.include_router(license_router)
+app.include_router(stats_router)
 
 # Serve uploaded receipt images as static files
 # Only mount if DATA_DIR exists (it should, config.py creates it)
@@ -126,13 +139,75 @@ except Exception:
 
 
 @app.get("/api/health")
-def health_check():
-    return {"status": "ok", "version": "2.1.0", "db_ready": _db_ready}
+def health_check(request: Request):
+    db_ok = _db_ready
+    db_error = _db_error
+    if db_ok:
+        try:
+            conn = get_connection()
+            try:
+                conn.execute("SELECT 1").fetchone()
+            finally:
+                conn.close()
+        except Exception as e:
+            db_ok = False
+            db_error = str(e)
+
+    supplied = request.headers.get("x-api-token") or request.query_params.get("token") or ""
+    auth_required = bool(API_TOKEN)
+    token_valid = hmac.compare_digest(supplied.encode(), API_TOKEN.encode()) if auth_required else True
+    return {
+        "status": "ok" if db_ok else "error",
+        "version": "2.1.2",
+        "db_ready": db_ok,
+        "db_error": db_error,
+        "auth_required": auth_required,
+        "token_valid": token_valid,
+    }
+
+
+def _start_parent_watchdog() -> None:
+    """Exit when the desktop app that launched us goes away.
+
+    The Tauri shell passes its PID in RPP_PARENT_PID. If the shell crashes or
+    is killed, nothing else stops this process, and an orphaned backend left
+    running would answer the next session's requests with the wrong token.
+    """
+    import os
+    raw = os.environ.get("RPP_PARENT_PID", "")
+    if not raw.isdigit():
+        return
+    parent_pid = int(raw)
+
+    def _watch() -> None:
+        if sys.platform == "win32":
+            import ctypes
+            SYNCHRONIZE = 0x00100000
+            INFINITE = 0xFFFFFFFF
+            kernel32 = ctypes.windll.kernel32
+            kernel32.OpenProcess.restype = ctypes.c_void_p
+            kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+            kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+            handle = kernel32.OpenProcess(SYNCHRONIZE, False, parent_pid)
+            if not handle:
+                # Parent already gone (or not openable): don't linger.
+                os._exit(0)
+            kernel32.WaitForSingleObject(handle, INFINITE)
+            kernel32.CloseHandle(handle)
+        else:
+            import time
+            while os.getppid() == parent_pid:
+                time.sleep(2)
+        print("Desktop app exited; shutting down backend.", file=sys.stderr)
+        os._exit(0)
+
+    threading.Thread(target=_watch, name="parent-watchdog", daemon=True).start()
 
 
 if __name__ == "__main__":
     import sys
     import uvicorn
+    _start_parent_watchdog()
     if getattr(sys, "frozen", False):
         # Packaged exe — run app object directly (no reload, no import string)
         uvicorn.run(app, host=HOST, port=PORT)

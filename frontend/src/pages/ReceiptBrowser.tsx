@@ -13,6 +13,7 @@ import { useModal } from '../components/modal/useModal';
 import { useFieldConfig } from '../hooks/useSettings';
 import AccuracyPill from '../components/AccuracyPill';
 import ExportFlowModal from '../components/ExportFlowModal';
+import QueryErrorBanner from '../components/QueryErrorBanner';
 
 
 const COLUMN_META: Record<string, { header: string; sortable?: boolean; render?: (r: Receipt) => React.ReactNode }> = {
@@ -76,7 +77,7 @@ export default function ReceiptBrowser() {
   );
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
-  const { data, isLoading } = useReceipts(filters as ReceiptQueryParams);
+  const { data, isLoading, isError, error, refetch } = useReceipts(filters as ReceiptQueryParams);
   const bulkDelete = useBulkDelete();
   const navigate = useNavigate();
   const { openConfirm } = useModal();
@@ -264,12 +265,20 @@ export default function ReceiptBrowser() {
           )}
         </div>
         <div className="flex-1 overflow-auto rounded-xl">
-          <DataTable
-            data={data?.receipts || []}
-            columns={columns}
-            onRowClick={(row) => navigate(`/receipts/${row.id}`)}
-            isLoading={isLoading}
-          />
+          {isError ? (
+            <QueryErrorBanner
+              title="Failed to load receipts"
+              error={error}
+              onRetry={() => void refetch()}
+            />
+          ) : (
+            <DataTable
+              data={data?.receipts || []}
+              columns={columns}
+              onRowClick={(row) => navigate(`/receipts/${row.id}`)}
+              isLoading={isLoading}
+            />
+          )}
         </div>
       </div>
       </div>

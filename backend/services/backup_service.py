@@ -20,7 +20,7 @@ from pathlib import Path
 
 from config import DATA_DIR, DB_PATH
 
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.1.2"
 BACKUPS_DIR = DATA_DIR / "backups"
 FILE_DIRS = ("images", "staging", "logos")
 KINDS = ("manual", "auto", "pre-restore")

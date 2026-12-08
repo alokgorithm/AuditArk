@@ -49,9 +49,11 @@ async def upload_excel_template(file: UploadFile = File(...)):
     """Upload the user's own Excel form; returns where it is stored and which markers it uses."""
     import uuid
     from services import excel_template_service as xl
+    from services.template_files import MAX_FILE_BYTES
+    from services.upload_service import read_upload_limited
     if not (file.filename or "").lower().endswith(".xlsx"):
         raise HTTPException(status_code=400, detail="Please upload an Excel .xlsx file")
-    data = await file.read()
+    data = await read_upload_limited(file, MAX_FILE_BYTES, "Excel template")
     try:
         report = xl.inspect(data)
     except xl.ExcelTemplateError as e:
@@ -93,8 +95,9 @@ def preview_image(tpl: TemplateCreate, width: int = 520):
 @router.post("/import", response_model=TemplateResponse)
 async def import_template_file(file: UploadFile = File(...)):
     """Add a template from an .auditark-template file (exported from this or another PC)."""
-    from services.template_files import TemplateFileError, import_template
-    raw = await file.read()
+    from services.template_files import MAX_FILE_BYTES, TemplateFileError, import_template
+    from services.upload_service import read_upload_limited
+    raw = await read_upload_limited(file, MAX_FILE_BYTES, "Template file")
     try:
         with get_db() as conn:
             return import_template(conn, raw)
@@ -204,19 +207,29 @@ def set_default_template(template_id: int):
 @router.post("/upload-logo")
 async def upload_logo(file: UploadFile = File(...)):
     """Upload a logo image to be used in export templates."""
-    # Ensure extension is valid image format
-    ext = os.path.splitext(file.filename)[1].lower()
-    if ext not in [".png", ".jpg", ".jpeg", ".gif", ".webp"]:
-        raise HTTPException(status_code=400, detail="Only standard image files are allowed.")
+    import io
+    import uuid
+    from PIL import Image
+    from services.template_files import ALLOWED_IMAGE_EXTS, MAX_IMAGE_BYTES
+    from services.upload_service import read_upload_limited
+
+    ext = os.path.splitext(file.filename or "")[1].lower()
+    if ext not in ALLOWED_IMAGE_EXTS:
+        raise HTTPException(status_code=400, detail="Only PNG, JPG, JPEG, or WebP logo files are allowed.")
+
+    data = await read_upload_limited(file, MAX_IMAGE_BYTES, "Logo image")
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            img.verify()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Uploaded logo is not a valid image file.")
 
     # Safe filename generation to prevent directory traversal
-    import uuid
     safe_filename = f"{uuid.uuid4().hex}{ext}"
     dest_path = LOGOS_DIR / safe_filename
 
     try:
-        with dest_path.open("wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
+        dest_path.write_bytes(data)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to save logo: {str(e)}")
 

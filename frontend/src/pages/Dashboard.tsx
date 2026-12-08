@@ -1,27 +1,57 @@
-import { useReceipts } from '../hooks/useReceipts';
+import { useStats } from '../hooks/useStats';
 import { useBatches } from '../hooks/useBatches';
-import { useVendors } from '../hooks/useVendors';
 import { formatCurrency, formatDate } from '../utils/formatters';
 import { Receipt, Folder, Users, DollarSign } from 'lucide-react';
+import QueryErrorBanner from '../components/QueryErrorBanner';
 
 export default function Dashboard() {
-  const { data: receiptsData, isLoading: loadingReceipts } = useReceipts({});
-  const { data: batches, isLoading: loadingBatches } = useBatches();
-  const { data: vendors, isLoading: loadingVendors } = useVendors();
+  // Counts and totals come from /api/stats instead of downloading every receipt.
+  const {
+    data: stats,
+    isLoading: loadingStats,
+    isError: statsError,
+    error: statsErrObj,
+    refetch: refetchStats,
+  } = useStats();
+  const {
+    data: batches,
+    isLoading: loadingBatches,
+    isError: batchesError,
+    error: batchesErrObj,
+    refetch: refetchBatches,
+  } = useBatches();
 
-  const totalReceipts = receiptsData?.count || 0;
-  const totalBatches = batches?.length || 0;
-  const totalVendors = vendors?.length || 0;
-  const grandTotal = receiptsData?.receipts?.reduce((sum, r) => sum + (r.total || 0), 0) || 0;
+  const totalReceipts = stats?.total_receipts ?? 0;
+  const totalBatches = stats?.total_batches ?? batches?.length ?? 0;
+  const totalVendors = stats?.total_vendors ?? 0;
+  const grandTotal = stats?.grand_total ?? 0;
 
   const recentBatches = batches ? [...batches].reverse().slice(0, 5) : [];
 
-  const isLoading = loadingReceipts || loadingBatches || loadingVendors;
+  const isLoading = loadingStats || loadingBatches;
+  const hasError = statsError || batchesError;
+  const firstError = statsErrObj || batchesErrObj;
 
   if (isLoading) {
     return (
       <div className="p-8 flex justify-center items-center h-full">
         <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div>
+      </div>
+    );
+  }
+
+  if (hasError) {
+    return (
+      <div className="p-8 space-y-6">
+        <h1 className="text-2xl font-bold text-primary">Dashboard</h1>
+        <QueryErrorBanner
+          title="Could not load ledger data from the database"
+          error={firstError}
+          onRetry={() => {
+            void refetchStats();
+            void refetchBatches();
+          }}
+        />
       </div>
     );
   }

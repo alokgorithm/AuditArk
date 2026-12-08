@@ -24,6 +24,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 
+from services.export_safety import sanitize_spreadsheet_cell
 from services.template_context import num_to_words_indian
 
 PLACEHOLDERS = ["invoice_no", "remarks", "category", "vendor", "date", "amount", "hostel_no", "gstin"]
@@ -519,15 +520,15 @@ def render_excel(template: dict, vouchers: list[dict]) -> io.BytesIO:
         sub_lines = [l for l in (template.get("sub_header") or "").split("\n") if l.strip() and "{{" not in l]
         for line, bold in [(l, True) for l in header_lines] + [(l, False) for l in sub_lines + [cfg.get("subtitle") or ""] if l]:
             ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=7)
-            ws.cell(r, 1, line.strip()).font = Font(bold=bold, size=13 if bold else 11)
+            ws.cell(r, 1, sanitize_spreadsheet_cell(line.strip())).font = Font(bold=bold, size=13 if bold else 11)
             ws.cell(r, 1).alignment = Alignment(horizontal="center")
             r += 1
         ws.cell(r, 5, "Vr. No.").font = Font(bold=True)
-        ws.cell(r, 6, v["voucher_no"])
+        ws.cell(r, 6, sanitize_spreadsheet_cell(v["voucher_no"]))
         ws.cell(r + 1, 5, "Dated").font = Font(bold=True)
-        ws.cell(r + 1, 6, v["dated"])
+        ws.cell(r + 1, 6, sanitize_spreadsheet_cell(v["dated"]))
         r += 3
-        ws.cell(r, 1, f"Paid To :- {v['vendor']}").font = Font(bold=True, size=12)
+        ws.cell(r, 1, sanitize_spreadsheet_cell(f"Paid To :- {v['vendor']}")).font = Font(bold=True, size=12)
         r += 1
         for i, label in enumerate(["Sr.", "Date", "Particulars", "Qty.", "Rate", "Rs.", "Remarks"], 1):
             cell = ws.cell(r, i, label)
@@ -537,7 +538,7 @@ def render_excel(template: dict, vouchers: list[dict]) -> io.BytesIO:
             r += 1
             vals = [row["sr"], row["date"], row["particulars"], None, None, row["amount"], row["remarks"]]
             for i, val in enumerate(vals, 1):
-                cell = ws.cell(r, i, val)
+                cell = ws.cell(r, i, sanitize_spreadsheet_cell(val))
                 cell.border = box
                 cell.alignment = Alignment(wrap_text=True, vertical="top",
                                            horizontal="center" if i in (1, 2) else None)
@@ -548,13 +549,13 @@ def render_excel(template: dict, vouchers: list[dict]) -> io.BytesIO:
         total.font, total.border, total.number_format = Font(bold=True), box, "#,##,##0.00"
         r += 2
         values = _text_values(v)
-        ws.cell(r, 1, cfg.get("certificate_title") or "Certificate").font = Font(bold=True, size=12, underline="single")
+        ws.cell(r, 1, sanitize_spreadsheet_cell(cfg.get("certificate_title") or "Certificate")).font = Font(bold=True, size=12, underline="single")
         for block in cfg.get("certificate", []):
             r += 1 if block.get("type") != "signatures" else 3
             text = fill_pattern(block.get("text", ""), values) if block.get("type") != "signatures" \
                 else "        ".join(l.replace("\n", " ").strip() for l in block.get("labels", []))
             ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=7)
-            cell = ws.cell(r, 1, text)
+            cell = ws.cell(r, 1, sanitize_spreadsheet_cell(text))
             cell.alignment = Alignment(wrap_text=True, vertical="top",
                                        horizontal="right" if block.get("type") == "signatures" else None)
             if block.get("type") == "signatures":
@@ -577,6 +578,14 @@ def render_csv(vouchers: list[dict]) -> io.BytesIO:
     w.writerow(["Vr. No.", "Dated", "Paid To", "Sr.", "Date", "Particulars", "Rs.", "Remarks"])
     for v in vouchers:
         for row in v["rows"]:
-            w.writerow([v["voucher_no"], v["dated"], v["vendor"], row["sr"], row["date"],
-                        row["particulars"], f"{row['amount']:.2f}", row["remarks"]])
+            w.writerow([
+                sanitize_spreadsheet_cell(v["voucher_no"]),
+                sanitize_spreadsheet_cell(v["dated"]),
+                sanitize_spreadsheet_cell(v["vendor"]),
+                row["sr"],
+                sanitize_spreadsheet_cell(row["date"]),
+                sanitize_spreadsheet_cell(row["particulars"]),
+                f"{row['amount']:.2f}",
+                sanitize_spreadsheet_cell(row["remarks"]),
+            ])
     return io.BytesIO(text.getvalue().encode("utf-8-sig"))  # BOM so Excel opens it as UTF-8

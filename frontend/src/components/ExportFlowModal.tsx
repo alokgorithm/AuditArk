@@ -128,11 +128,18 @@ export default function ExportFlowModal({ isOpen, onClose, filters }: ExportFlow
 
     let targetPath: string | null = null;
     if (inTauri) {
-      targetPath = await save({
-        title: 'Save export',
-        defaultPath: fileName,
-        filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
-      });
+      try {
+        targetPath = await save({
+          title: 'Save export',
+          defaultPath: fileName,
+          filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error('Save dialog failed:', err);
+        addToast(`Could not open save dialog: ${msg}`, 'error');
+        return;
+      }
       if (!targetPath) return;
     }
 
@@ -167,7 +174,7 @@ export default function ExportFlowModal({ isOpen, onClose, filters }: ExportFlow
         await writeFile(targetPath, bytes);
       } else {
         const link = document.createElement('a');
-        link.href = URL.createObjectURL(new Blob([bytes]));
+        link.href = URL.createObjectURL(new Blob([bytes.slice()]));
         link.download = fileName;
         link.click();
         URL.revokeObjectURL(link.href);
@@ -177,8 +184,21 @@ export default function ExportFlowModal({ isOpen, onClose, filters }: ExportFlow
       }
       addToast(targetPath ? `Saved to ${targetPath}` : 'Export downloaded', 'success');
       onClose();
-    } catch {
-      addToast('Export failed. Please try again.', 'error');
+    } catch (err) {
+      let detail = '';
+      const respData = (err as { response?: { data?: ArrayBuffer } })?.response?.data;
+      if (respData instanceof ArrayBuffer) {
+        try {
+          detail = JSON.parse(new TextDecoder().decode(respData)).detail || '';
+        } catch {
+          // Non-JSON response body
+        }
+      }
+      if (!detail) {
+        detail = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+      }
+      console.error('Export failed:', err);
+      addToast(detail ? `Export failed: ${detail}` : 'Export failed. Please try again.', 'error');
     } finally {
       setIsExporting(false);
     }

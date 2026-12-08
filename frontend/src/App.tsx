@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { isAuthError } from './api/client';
 import BackendGate from './components/BackendGate';
 import Layout from './components/Layout';
 import Dashboard from './pages/Dashboard';
@@ -17,8 +18,9 @@ import TemplateBuilder from './pages/TemplateBuilder';
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      // Retry failed queries up to 3 times with exponential backoff
-      retry: 3,
+      // Retry failed queries up to 3 times with exponential backoff — but not
+      // 401s: a token mismatch won't fix itself, and BackendMonitor handles it.
+      retry: (failureCount, error) => !isAuthError(error) && failureCount < 3,
       retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 10000),
       // Data stays fresh for 30s — this is a local SQLite DB, no need for constant refetching
       staleTime: 30_000,

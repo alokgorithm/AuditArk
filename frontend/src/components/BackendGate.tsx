@@ -1,6 +1,7 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import axios from 'axios';
-import { API_BASE } from '../api/client';
+import { API_BASE, authHeaders, getApiInitError, initApiToken, openLogsDir, restartApp } from '../api/client';
+import appLogo from '../assets/app_logo.png';
 
 interface BackendGateProps {
   children: React.ReactNode;
@@ -9,33 +10,66 @@ interface BackendGateProps {
 /**
  * Splash screen that polls the backend health endpoint until it responds.
  * Prevents the app from rendering (and firing API calls) before the
- * backend process is ready to accept requests.
+ * backend process, session token, and database are ready to accept requests.
  */
 export default function BackendGate({ children }: BackendGateProps) {
   const [ready, setReady] = useState(false);
   const [dots, setDots] = useState('');
   const [elapsed, setElapsed] = useState(0);
+  const [gateError, setGateError] = useState<string | null>(() => getApiInitError());
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const dotsRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
+  const checkHealth = useCallback(async (cancelled = false) => {
+    const initErr = getApiInitError();
+    if (initErr) {
+      if (!cancelled) setGateError(initErr);
+      return;
+    }
+    try {
+      const res = await axios.get(`${API_BASE}/api/health`, {
+        headers: authHeaders(),
+        timeout: 2000,
+      });
+      if (cancelled) return;
+      const data = res.data;
+      if (data?.token_valid === false) {
+        setGateError(
+          'Security token mismatch: another backend process may still be using this port. Close old backend processes and click Retry.',
+        );
+        return;
+      }
+      if (data?.status === 'ok' && data?.db_ready === true) {
+        setGateError(null);
+        setReady(true);
+        return;
+      }
+      if (data?.db_ready === false && (data?.status === 'error' || data?.db_error)) {
+        setGateError(`Database failed to initialize: ${data.db_error || 'unknown error'}`);
+      }
+    } catch {
+      // Backend not ready yet — keep polling
+    }
+  }, []);
+
+  const handleRetry = async () => {
+    setGateError(null);
+    setElapsed(0);
+    await initApiToken();
+    await checkHealth(false);
+  };
+
   useEffect(() => {
     let cancelled = false;
 
-    const checkHealth = async () => {
-      try {
-        const res = await axios.get(`${API_BASE}/api/health`, { timeout: 2000 });
-        if (!cancelled && res.data?.status === 'ok') {
-          setReady(true);
-        }
-      } catch {
-        // Backend not ready yet — keep polling
-      }
+    const poll = () => {
+      void checkHealth(cancelled);
     };
 
     // Poll every 500ms
-    checkHealth();
-    intervalRef.current = setInterval(checkHealth, 500);
+    poll();
+    intervalRef.current = setInterval(poll, 500);
 
     // Animate dots
     dotsRef.current = setInterval(() => {
@@ -53,7 +87,7 @@ export default function BackendGate({ children }: BackendGateProps) {
       if (dotsRef.current) clearInterval(dotsRef.current);
       if (timerRef.current) clearInterval(timerRef.current);
     };
-  }, []);
+  }, [checkHealth]);
 
   // Clear intervals once ready
   useEffect(() => {
@@ -82,7 +116,7 @@ export default function BackendGate({ children }: BackendGateProps) {
         {/* Logo / Icon */}
         <div className="relative">
           <div className="w-24 h-24 bg-white/10 backdrop-blur-xl rounded-3xl flex items-center justify-center border border-white/20 shadow-2xl overflow-hidden p-2">
-            <img src="/src/assets/app_logo.png" alt="AuditArk Logo" className="w-full h-full object-contain" />
+            <img src={appLogo} alt="AuditArk Logo" className="w-full h-full object-contain" />
           </div>
           {/* Spinning ring */}
           <div className="absolute -inset-3 rounded-[1.75rem] border-2 border-white/20 border-t-white/70 animate-spin" style={{ animationDuration: '1.5s' }} />
@@ -115,40 +149,92 @@ export default function BackendGate({ children }: BackendGateProps) {
             />
           </div>
 
-          {elapsed > 5 && (
-            <p className="text-white/40 text-xs mt-2 animate-fade-in">
-              Loading OCR models — this may take a moment on first launch
-            </p>
-          )}
-
-          {elapsed > 20 && elapsed <= 60 && (
-            <p className="text-amber-300/70 text-xs animate-fade-in">
-              Taking longer than usual. Please wait...
-            </p>
-          )}
-
-          {elapsed > 60 && (
-            <div className="text-center animate-fade-in space-y-2">
-              <p className="text-red-400 text-sm font-medium">
-                Backend failed to start
+          {gateError ? (
+            <div className="text-center animate-fade-in space-y-3 max-w-md bg-red-950/40 border border-red-400/30 rounded-xl p-4">
+              <p className="text-red-300 text-sm font-medium">
+                Database / Engine Connection Issue
               </p>
-              <p className="text-white/50 text-xs max-w-xs">
-                The engine could not be loaded. Check the log file at:<br />
-                <code className="text-white/70 text-[10px] break-all">
-                  %LOCALAPPDATA%\com.auditark.app\logs\backend.log
-                </code>
+              <p className="text-white/80 text-xs leading-relaxed">
+                {gateError}
               </p>
-              <p className="text-white/40 text-xs mt-1">
-                Try restarting the app. If the issue persists, reinstall with the latest version.
-              </p>
+              <div className="flex flex-wrap justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleRetry()}
+                  className="px-4 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold transition-colors"
+                >
+                  Retry Connection
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void restartApp()}
+                  className="px-4 py-1.5 rounded-lg bg-white/25 hover:bg-white/35 text-white text-xs font-semibold transition-colors"
+                >
+                  Restart AuditArk
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void openLogsDir()}
+                  className="px-4 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold transition-colors"
+                >
+                  Open logs folder
+                </button>
+              </div>
             </div>
+          ) : (
+            <>
+              {elapsed > 5 && (
+                <p className="text-white/40 text-xs mt-2 animate-fade-in">
+                  Loading OCR models — this may take a moment on first launch
+                </p>
+              )}
+
+              {elapsed > 20 && elapsed <= 60 && (
+                <p className="text-amber-300/70 text-xs animate-fade-in">
+                  Taking longer than usual. Please wait...
+                </p>
+              )}
+
+              {elapsed > 60 && (
+                <div className="text-center animate-fade-in space-y-2">
+                  <p className="text-red-400 text-sm font-medium">
+                    Backend failed to start
+                  </p>
+                  <p className="text-white/50 text-xs max-w-xs">
+                    The engine could not be loaded. Check the log file at:<br />
+                    <code className="text-white/70 text-[10px] break-all">
+                      %LOCALAPPDATA%\com.auditark.app\logs\backend.log
+                    </code>
+                  </p>
+                  <p className="text-white/40 text-xs mt-1">
+                    Try restarting the app. If the issue persists, reinstall with the latest version.
+                  </p>
+                  <div className="mt-2 flex justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleRetry()}
+                      className="px-4 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold transition-colors"
+                    >
+                      Retry
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void openLogsDir()}
+                      className="px-4 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold transition-colors"
+                    >
+                      Open logs folder
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>
 
       {/* Footer */}
       <div className="absolute bottom-8 text-white/30 text-xs">
-        v2.0.0 • Offline Financial Data & Reporting
+        v2.1.2 • Offline Financial Data & Reporting
       </div>
     </div>
   );

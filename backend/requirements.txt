@@ -5,9 +5,12 @@ pydantic>=2.0.0
 openpyxl>=3.1.0
 reportlab>=4.0.0
 rapidfuzz>=3.0.0
-# OCR dependencies
-rapidocr
-onnxruntime>=1.20.0,<1.21.0
+# OCR dependencies (Baseline DocTR + PyTorch CPU)
+--extra-index-url https://download.pytorch.org/whl/cpu
+python-doctr>=1.0.0
+torch>=2.6.0
+torchvision>=0.21.0
+scipy>=1.14.0
 opencv-python
 Pillow
 # PDF invoices (Apache-2.0/BSD-3; do not swap for PyMuPDF, which is AGPL)

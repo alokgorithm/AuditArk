@@ -23,6 +23,8 @@ from pathlib import Path
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 
+from services.export_safety import sanitize_spreadsheet_cell
+
 MAX_FILE_BYTES = 10 * 1024 * 1024
 _RE_MARKER = re.compile(r"\{\{\s*([\w.]+)\s*\}\}")
 _RE_REF = re.compile(r"(?<![A-Za-z_!'])(\$?)([A-Z]{1,3})(\$?)(\d+)(?![\d(A-Za-z_])")
@@ -116,8 +118,11 @@ def _substitute(text: str, lookup) -> object:
     (typed) value, so numbers and dates stay numbers and dates in Excel."""
     whole = _RE_MARKER.fullmatch(text.strip())
     if whole:
-        return lookup(whole.group(1))
-    return _RE_MARKER.sub(lambda m: "" if (v := lookup(m.group(1))) is None else str(v), text)
+        return sanitize_spreadsheet_cell(lookup(whole.group(1)))
+    result = _RE_MARKER.sub(lambda m: "" if (v := lookup(m.group(1))) is None else str(v), text)
+    if text.lstrip().startswith("="):
+        return result
+    return sanitize_spreadsheet_cell(result)
 
 
 def _shift_formula(formula: str, marker_row: int, extra: int) -> str:

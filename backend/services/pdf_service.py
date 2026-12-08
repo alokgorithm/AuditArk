@@ -48,26 +48,29 @@ def _page_lines(page) -> list[str]:
     tp = page.get_textpage()
     words = []  # [left, bottom, right, top, text]
     cur = None
-    for i in range(tp.count_chars()):
-        ch = tp.get_text_range(i, 1)
-        if not ch or ch.isspace():
-            cur = None
-            continue
-        left, bottom, right, top = tp.get_charbox(i)
-        h = max(top - bottom, 1.0)
-        same_word = (
-            cur is not None
-            and -h * 0.5 <= left - cur[2] <= h * 1.0
-            and not (top < cur[1] or bottom > cur[3] + h)
-        )
-        if same_word:
-            cur[1] = min(cur[1], bottom)
-            cur[2] = max(cur[2], right)
-            cur[3] = max(cur[3], top)
-            cur[4] += ch
-        else:
-            cur = [left, bottom, right, top, ch]
-            words.append(cur)
+    try:
+        for i in range(tp.count_chars()):
+            ch = tp.get_text_range(i, 1)
+            if not ch or ch.isspace():
+                cur = None
+                continue
+            left, bottom, right, top = tp.get_charbox(i)
+            h = max(top - bottom, 1.0)
+            same_word = (
+                cur is not None
+                and -h * 0.5 <= left - cur[2] <= h * 1.0
+                and not (top < cur[1] or bottom > cur[3] + h)
+            )
+            if same_word:
+                cur[1] = min(cur[1], bottom)
+                cur[2] = max(cur[2], right)
+                cur[3] = max(cur[3], top)
+                cur[4] += ch
+            else:
+                cur = [left, bottom, right, top, ch]
+                words.append(cur)
+    finally:
+        tp.close()
 
     # Words whose vertical centre falls inside an existing line's band join that line.
     lines = []  # [bottom, top, [words]]
@@ -94,7 +97,11 @@ def _page_lines(page) -> list[str]:
 def extract_lines(pdf: pdfium.PdfDocument, max_pages: int = MAX_PAGES) -> list[str]:
     lines = []
     for i in range(min(len(pdf), max_pages)):
-        lines.extend(_page_lines(pdf[i]))
+        page = pdf[i]
+        try:
+            lines.extend(_page_lines(page))
+        finally:
+            page.close()
     return lines
 
 
@@ -105,8 +112,17 @@ def has_text_layer(lines: list[str]) -> bool:
 def render_png(pdf: pdfium.PdfDocument, max_pages: int = MAX_PAGES,
                scale: float = RENDER_SCALE) -> bytes:
     """Render the first pages stacked vertically into one PNG (one receipt = one image)."""
-    pages = [pdf[i].render(scale=scale).to_pil().convert("RGB")
-             for i in range(min(len(pdf), max_pages))]
+    pages = []
+    for i in range(min(len(pdf), max_pages)):
+        page = pdf[i]
+        try:
+            bitmap = page.render(scale=scale)
+            try:
+                pages.append(bitmap.to_pil().convert("RGB"))
+            finally:
+                bitmap.close()
+        finally:
+            page.close()
     width = max(p.width for p in pages)
     sheet = Image.new("RGB", (width, sum(p.height for p in pages)), "white")
     y = 0

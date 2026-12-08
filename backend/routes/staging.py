@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from config import DATA_DIR
 from database.connection import get_db
-from services.upload_service import safe_filename
+from services.upload_service import MAX_UPLOAD_IMAGE_BYTES, read_upload_limited, safe_filename
 
 router = APIRouter(prefix="/api/staging", tags=["staging"])
 
@@ -92,10 +92,14 @@ async def save_drafts(
             if filename and filename in file_map:
                 upload = file_map[filename]
                 dest = batch_dir / disk_name
-                with open(dest, "wb") as out:
-                    shutil.copyfileobj(upload.file, out)
-                    upload.file.seek(0)  # reset for potential re-use
-                image_path = f"staging/{batch_id}/{disk_name}"
+                data = await read_upload_limited(upload, MAX_UPLOAD_IMAGE_BYTES, filename)
+                if len(data) > 0:
+                    dest.write_bytes(data)
+                    await upload.seek(0)  # reset for potential re-use
+                elif not dest.exists():
+                    dest.write_bytes(data)
+                if dest.exists():
+                    image_path = f"staging/{batch_id}/{disk_name}"
             elif filename:
                 # Check if image already exists from previous save
                 existing = batch_dir / disk_name

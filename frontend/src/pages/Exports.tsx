@@ -7,6 +7,7 @@ import type { ReceiptQueryParams } from '../hooks/useReceipts';
 import { BarChart3, Download, FileStack } from 'lucide-react';
 import { formatCurrency } from '../utils/formatters';
 import ExportFlowModal from '../components/ExportFlowModal';
+import QueryErrorBanner from '../components/QueryErrorBanner';
 
 /**
  * Exports = turn the bills you pick into a file (PDF, Excel, CSV, voucher,
@@ -17,7 +18,7 @@ export default function Exports() {
   const [filters, setFilters] = useState<FilterState>({});
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
 
-  const { data, isLoading } = useReceipts(filters as ReceiptQueryParams);
+  const { data, isLoading, isError, error, refetch } = useReceipts(filters as ReceiptQueryParams);
   const grandTotal = data?.receipts?.reduce((sum, r) => sum + (r.total || 0), 0) || 0;
 
   return (
@@ -38,6 +39,12 @@ export default function Exports() {
       <div className="flex-1 bg-white p-8 rounded-xl shadow-sm border border-slate-200 space-y-6">
         {isLoading ? (
           <div className="py-12 flex justify-center"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div></div>
+        ) : isError ? (
+          <QueryErrorBanner
+            title="Failed to load receipts for export"
+            error={error}
+            onRetry={() => void refetch()}
+          />
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="bg-slate-50 border border-slate-200 p-8 rounded-xl text-center">

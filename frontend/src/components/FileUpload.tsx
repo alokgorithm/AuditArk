@@ -45,7 +45,8 @@ const makeDraftData = (fileName: string): ReceiptData => ({
   items_count: '',
 });
 
-const OCR_CONCURRENCY = 3;
+// Run Baseline DocTR sequentially so PyTorch CPU threads and RAM don't contend across parallel uploads.
+const OCR_CONCURRENCY = 1;
 
 type FileUploadProps = {
   batchId: number;
@@ -110,7 +111,7 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
 
       const response = await apiClient.post('/api/ocr/scan', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
-        timeout: 60000,
+        timeout: 120000,
       });
 
       const extracted = response.data;
@@ -202,12 +203,14 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
   // Draft persistence refs
   const isSavingRef = useRef(false);
   const loadedRef = useRef(false);
+  const uploadedFileKeysRef = useRef<Set<string>>(new Set());
   const [draftStatus, setDraftStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
 
   // Load saved drafts on mount
   useEffect(() => {
     if (loadedRef.current) return;
     loadedRef.current = true;
+    uploadedFileKeysRef.current.clear();
 
     apiClient.get(`/api/staging/${batchId}/drafts`).then((res) => {
       const drafts = res.data?.drafts;
@@ -239,7 +242,7 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
         }
         seenHashes.add(hash);
 
-        restoredFiles.push({
+        const restoredFile: ReceiptFile = {
           id,
           file,
           preview,
@@ -247,7 +250,11 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
           isDuplicate: false,
           isValid: true,
           hash,
-        });
+        };
+        restoredFiles.push(restoredFile);
+        if (draft.image_path) {
+          uploadedFileKeysRef.current.add(`${id}:${filename}:${actualSize}`);
+        }
 
         restoredData[id] = {
           vendor: draft.vendor || '',
@@ -339,9 +346,12 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
     const formData = new FormData();
     formData.append('metadata', JSON.stringify(metadata));
 
+    const pendingKeys: string[] = [];
     for (const f of currentFiles) {
-      if (f.file.size > 0) {
+      const key = `${f.id}:${f.file.name}:${f.file.size}`;
+      if (f.file.size > 0 && !f.id.startsWith('draft_') && !uploadedFileKeysRef.current.has(key)) {
         formData.append('files', f.file, f.file.name);
+        pendingKeys.push(key);
       }
     }
 
@@ -349,6 +359,7 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
       headers: { 'Content-Type': 'multipart/form-data' },
       timeout: 60000,
     }).then(() => {
+      pendingKeys.forEach(k => uploadedFileKeysRef.current.add(k));
       setDraftStatus('saved');
       setTimeout(() => setDraftStatus('idle'), 2000);
     }).catch(() => {

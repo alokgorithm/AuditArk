@@ -10,6 +10,7 @@ from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 
 import services.template_service as service
+from services.export_safety import sanitize_spreadsheet_cell
 
 class TemplateExcelRenderer:
     def __init__(self, template: Dict[str, Any], receipts: List[Dict[str, Any]], context: Dict[str, Any]):
@@ -87,7 +88,7 @@ class TemplateExcelRenderer:
             for line in header_text.split("\n"):
                 if line.strip():
                     ws.merge_cells(start_row=current_row, start_column=1, end_row=current_row, end_column=last_col_idx)
-                    cell = ws.cell(row=current_row, column=1, value=line.strip())
+                    cell = ws.cell(row=current_row, column=1, value=sanitize_spreadsheet_cell(line.strip()))
                     cell.font = Font(name=excel_font, size=13, bold=True, color=primary_hex)
                     cell.alignment = Alignment(horizontal=header_align, vertical="center")
                     ws.row_dimensions[current_row].height = 20
@@ -99,7 +100,7 @@ class TemplateExcelRenderer:
             for line in sub_header.split("\n"):
                 if line.strip():
                     ws.merge_cells(start_row=current_row, start_column=1, end_row=current_row, end_column=last_col_idx)
-                    cell = ws.cell(row=current_row, column=1, value=line.strip())
+                    cell = ws.cell(row=current_row, column=1, value=sanitize_spreadsheet_cell(line.strip()))
                     cell.font = Font(name=excel_font, size=9.5, italic=True, color="555555")
                     cell.alignment = Alignment(horizontal=header_align, vertical="center")
                     ws.row_dimensions[current_row].height = 16
@@ -132,7 +133,7 @@ class TemplateExcelRenderer:
                     cell.fill = box_fill
                     cell.border = box_border
             
-            top_left_cell = ws.cell(row=current_row, column=1, value=cert_text)
+            top_left_cell = ws.cell(row=current_row, column=1, value=sanitize_spreadsheet_cell(cert_text))
             top_left_cell.font = Font(name=excel_font, size=9, italic=True, color="555555")
             top_left_cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
             ws.row_dimensions[current_row].height = 20
@@ -153,7 +154,7 @@ class TemplateExcelRenderer:
         header_font = Font(name=excel_font, size=10, bold=True, color="FFFFFF")
         
         for c_idx, h_text in enumerate(headers, 1):
-            cell = ws.cell(row=current_row, column=c_idx, value=h_text)
+            cell = ws.cell(row=current_row, column=c_idx, value=sanitize_spreadsheet_cell(h_text))
             cell.fill = header_fill
             cell.font = header_font
             
@@ -229,7 +230,7 @@ class TemplateExcelRenderer:
                         cell.value = float(val) if val is not None else 0.0
                         cell.number_format = '₹#,##0.00'
                     except (ValueError, TypeError):
-                        cell.value = val
+                        cell.value = sanitize_spreadsheet_cell(val)
                 elif col_fmt == "number":
                     try:
                         num = float(val) if val is not None else 0.0
@@ -240,18 +241,18 @@ class TemplateExcelRenderer:
                             cell.value = num
                             cell.number_format = '#,##0.00'
                     except (ValueError, TypeError):
-                        cell.value = val
+                        cell.value = sanitize_spreadsheet_cell(val)
                 elif col_fmt == "date":
                     if val:
                         try:
                             dt = datetime.strptime(str(val), "%Y-%m-%d")
                             cell.value = dt.strftime("%d-%b-%Y")
                         except ValueError:
-                            cell.value = str(val)
+                            cell.value = sanitize_spreadsheet_cell(str(val))
                     else:
                         cell.value = ""
                 else:
-                    cell.value = str(val) if val is not None else ""
+                    cell.value = sanitize_spreadsheet_cell(str(val)) if val is not None else ""
                     
                 cell.alignment = Alignment(horizontal=col_align, vertical="center")
                 cell.font = Font(name=excel_font, size=9.5)
@@ -313,7 +314,7 @@ class TemplateExcelRenderer:
                     cell.fill = box_fill
                     cell.border = box_border
             
-            top_left_cell = ws.cell(row=current_row, column=1, value=cert_text)
+            top_left_cell = ws.cell(row=current_row, column=1, value=sanitize_spreadsheet_cell(cert_text))
             top_left_cell.font = Font(name=excel_font, size=9, italic=True, color="555555")
             top_left_cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
             ws.row_dimensions[current_row].height = 20
@@ -366,21 +367,21 @@ class TemplateExcelRenderer:
                 if s_idx < len(left_sigs):
                     sig = left_sigs[s_idx]
                     ws.merge_cells(start_row=current_row, start_column=left_cols[0], end_row=current_row, end_column=left_cols[1])
-                    cell = ws.cell(row=current_row, column=left_cols[0], value=f"{sig.get('role')} ({sig.get('label')})")
+                    cell = ws.cell(row=current_row, column=left_cols[0], value=sanitize_spreadsheet_cell(f"{sig.get('role')} ({sig.get('label')})"))
                     cell.font = Font(name=excel_font, size=9, bold=True, color="4A5568")
                     cell.alignment = Alignment(horizontal="left", vertical="center")
                     
                 if s_idx < len(center_sigs):
                     sig = center_sigs[s_idx]
                     ws.merge_cells(start_row=current_row, start_column=center_cols[0], end_row=current_row, end_column=center_cols[1])
-                    cell = ws.cell(row=current_row, column=center_cols[0], value=f"{sig.get('role')} ({sig.get('label')})")
+                    cell = ws.cell(row=current_row, column=center_cols[0], value=sanitize_spreadsheet_cell(f"{sig.get('role')} ({sig.get('label')})"))
                     cell.font = Font(name=excel_font, size=9, bold=True, color="4A5568")
                     cell.alignment = Alignment(horizontal="center", vertical="center")
                     
                 if s_idx < len(right_sigs):
                     sig = right_sigs[s_idx]
                     ws.merge_cells(start_row=current_row, start_column=right_cols[0], end_row=current_row, end_column=right_cols[1])
-                    cell = ws.cell(row=current_row, column=right_cols[0], value=f"{sig.get('role')} ({sig.get('label')})")
+                    cell = ws.cell(row=current_row, column=right_cols[0], value=sanitize_spreadsheet_cell(f"{sig.get('role')} ({sig.get('label')})"))
                     cell.font = Font(name=excel_font, size=9, bold=True, color="4A5568")
                     cell.alignment = Alignment(horizontal="right", vertical="center")
                     
@@ -397,7 +398,7 @@ class TemplateExcelRenderer:
                     cell.fill = box_fill
                     cell.border = box_border
             
-            top_left_cell = ws.cell(row=current_row, column=1, value=cert_text)
+            top_left_cell = ws.cell(row=current_row, column=1, value=sanitize_spreadsheet_cell(cert_text))
             top_left_cell.font = Font(name=excel_font, size=9, italic=True, color="555555")
             top_left_cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
             ws.row_dimensions[current_row].height = 20
@@ -409,7 +410,7 @@ class TemplateExcelRenderer:
         if footer_text:
             current_row += 1
             ws.merge_cells(start_row=current_row, start_column=1, end_row=current_row, end_column=last_col_idx)
-            cell = ws.cell(row=current_row, column=1, value=footer_text)
+            cell = ws.cell(row=current_row, column=1, value=sanitize_spreadsheet_cell(footer_text))
             cell.font = Font(name=excel_font, size=8.5, italic=True, color="777777")
             
             footer_align = self.template.get("footer_alignment", "center")

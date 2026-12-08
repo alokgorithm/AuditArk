@@ -184,11 +184,18 @@ def render_png(template: dict, width: int = 360) -> bytes:
         pdf = pdfium.PdfDocument(data)
         try:
             page = pdf[0]
-            img = page.render(scale=width / page.get_width()).to_pil()
+            try:
+                bitmap = page.render(scale=width / page.get_width())
+                try:
+                    img = bitmap.to_pil().convert("RGB")
+                finally:
+                    bitmap.close()
+            finally:
+                page.close()
         finally:
             pdf.close()
     buf = io.BytesIO()
-    img.convert("RGB").save(buf, format="PNG", optimize=True)
+    img.save(buf, format="PNG", optimize=True)
     return buf.getvalue()
 
 

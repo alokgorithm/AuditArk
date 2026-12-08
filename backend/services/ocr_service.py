@@ -1,11 +1,12 @@
 """OCR service — extracts structured data from receipt images.
 
 Uses the BillEngine from bill_extractor for fast, configurable field extraction.
-The RapidOCR model is loaded once and reused for all subsequent calls.
+The Baseline DocTR model is loaded once and reused for all subsequent calls.
 """
 
 import re
 import tempfile
+import threading
 from pathlib import Path
 
 from services.bill_extractor import BillEngine, ALL_FIELD_NAMES, DEFAULT_FIELDS
@@ -14,9 +15,14 @@ from services import pdf_service
 # Lazy-loaded engine singleton
 _bill_engine: BillEngine | None = None
 
+# OCR runs in worker threads (so it never blocks the API's event loop).
+# One lock both guards the lazy model load and serialises inference, which
+# keeps memory bounded and avoids sharing one model across threads at once.
+_OCR_LOCK = threading.Lock()
+
 
 def _get_bill_engine() -> BillEngine:
-    """Load BillEngine once (lazy singleton)."""
+    """Load BillEngine once (lazy singleton). Call with _OCR_LOCK held."""
     global _bill_engine
     if _bill_engine is None:
         _bill_engine = BillEngine()
@@ -87,7 +93,6 @@ def process_receipt_image(image_path: str, fields: list[str] | None = None) -> d
 
     Returns a dict with extracted field values plus metadata.
     """
-    engine = _get_bill_engine()
     abs_path = str(Path(image_path).resolve())
 
     # Always extract ALL fields — extraction is cheap (regex on already-scanned
@@ -95,20 +100,9 @@ def process_receipt_image(image_path: str, fields: list[str] | None = None) -> d
     # parameter from user settings should only control UI display, not extraction.
     extract_fields = ALL_FIELD_NAMES
 
-    try:
+    with _OCR_LOCK:
+        engine = _get_bill_engine()
         result = engine.process_image(abs_path, fields=extract_fields)
-    except Exception:
-        # Return empty result on failure
-        return {
-            "vendor_name": None, "invoice_number": None, "date": None,
-            "hostel_number": None, "grand_total": None, "sub_total": None,
-            "total_tax": None, "account_number": None, "ifsc_code": None,
-            "category": None, "ocr_line_count": 0,
-            "gstin": None, "pan": None, "currency": None,
-            "payment_method": None, "due_date": None, "discount": None,
-            "po_number": None, "place_of_supply": None,
-        }
-
     return _finalize(result)
 
 

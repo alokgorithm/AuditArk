@@ -15,6 +15,7 @@ from reportlab.lib.units import mm
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
 
 from config import BRAND_DIR, DATA_DIR
+from services.export_safety import xml_escape
 import services.template_service as service
 
 def _inr(num: float) -> str:
@@ -303,7 +304,7 @@ class TemplatePDFRenderer:
             alignment=cell_align,
             leading=self.font_size + (1 if bold else -1)
         )
-        return Paragraph(str(text), p_style)
+        return Paragraph(xml_escape(text), p_style)
 
     def _format_cell_value(self, val: Any, format_mask: str) -> str:
         """Formats raw database cell values based on format configuration."""
@@ -382,7 +383,7 @@ class TemplatePDFRenderer:
                 borderPadding=8,
                 spaceAfter=15
             )
-            elements.append(Paragraph(cert_text, cert_style))
+            elements.append(Paragraph(xml_escape(cert_text), cert_style))
 
         # 2. Main Ledger Table construction
         # Columns definition
@@ -526,7 +527,7 @@ class TemplatePDFRenderer:
                 borderWidth=0.5,
                 borderPadding=8
             )
-            elements.append(Paragraph(cert_text, cert_style))
+            elements.append(Paragraph(xml_escape(cert_text), cert_style))
 
         # 4. Signatures Section rendering
         sigs_json = self.template.get("signatures_json")
@@ -551,7 +552,7 @@ class TemplatePDFRenderer:
                     label = s.get("label", "Signature")
                     align_str = s.get("position", "left")
 
-                    sig_text = f"<b>{role}</b><br/><font color='#777777' size='7.5'>{label}</font>"
+                    sig_text = f"<b>{xml_escape(role)}</b><br/><font color='#777777' size='7.5'>{xml_escape(label)}</font>"
                     p_align = 0 if align_str == "left" else 2 if align_str == "right" else 1
 
                     sig_style = ParagraphStyle(
@@ -612,7 +613,7 @@ class TemplatePDFRenderer:
                 borderWidth=0.5,
                 borderPadding=8
             )
-            elements.append(Paragraph(cert_text, cert_style))
+            elements.append(Paragraph(xml_escape(cert_text), cert_style))
 
         # Build PDF and mount page callbacks
         doc.build(
@@ -845,7 +846,7 @@ class TemplatePDFRenderer:
 
         for clause in cert_text.split("\n"):
             if clause.strip():
-                elements.append(Paragraph(clause.strip(), cert_body_style))
+                elements.append(Paragraph(xml_escape(clause.strip()), cert_body_style))
 
         # 3. Purchase Committee Signatures slot
         sig_box_style = ParagraphStyle(
@@ -889,7 +890,7 @@ class TemplatePDFRenderer:
         total_amt = sum(float(r.get("grand_total") or r.get("total") or 0.0) for r in self.receipts)
         total_amt_words = self.context.get("total_amount_words") or num_to_words_indian(total_amt)
 
-        passed_text = f"Checked and Passed for Payment/Adjustment for ( Rs. {total_amt:,.2f}/- ..............................................................<br/>Rs. {total_amt_words} )."
+        passed_text = f"Checked and Passed for Payment/Adjustment for ( Rs. {total_amt:,.2f}/- ..............................................................<br/>Rs. {xml_escape(total_amt_words)} )."
         elements.append(Paragraph(passed_text, cert_body_style))
         elements.append(Spacer(1, 3 * mm))
 
