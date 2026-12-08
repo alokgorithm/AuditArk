@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException
 from database.connection import get_db
 from models.schemas import VendorResponse, VendorMergeRequest, VendorCreate, VendorUpdate
 from services.vendor_service import merge_vendors
+from services import audit_service, vendor_defaults
 
 router = APIRouter(prefix="/api/vendors", tags=["vendors"])
 
@@ -51,8 +52,9 @@ def create_vendor(body: VendorCreate):
                 INSERT INTO vendors (
                     name, normalized_name, canonical_name, aliases,
                     account_no, ifsc, bank_name, default_amount, remarks,
+                    default_category, default_hostel_no,
                     created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
                 """,
                 (
                     name,
@@ -64,12 +66,15 @@ def create_vendor(body: VendorCreate):
                     body.bank_name,
                     body.default_amount if body.default_amount is not None else 0,
                     body.remarks,
+                    (body.default_category or "").strip() or None,
+                    body.default_hostel_no,
                 ),
             )
         except sqlite3.IntegrityError:
             raise HTTPException(status_code=409, detail="Vendor already exists")
 
         row = conn.execute("SELECT * FROM vendors WHERE id = ?", (cursor.lastrowid,)).fetchone()
+        audit_service.log(conn, "create", "vendor", row["id"], {"name": name})
         return dict(row)
 
 
@@ -109,6 +114,8 @@ def update_vendor(vendor_id: int, body: VendorUpdate):
                     bank_name = ?,
                     default_amount = ?,
                     remarks = ?,
+                    default_category = ?,
+                    default_hostel_no = ?,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE id = ?
                 """,
@@ -121,6 +128,8 @@ def update_vendor(vendor_id: int, body: VendorUpdate):
                     payload.get("bank_name", existing["bank_name"]),
                     payload.get("default_amount", existing["default_amount"]),
                     payload.get("remarks", existing["remarks"]),
+                    (payload.get("default_category", existing["default_category"]) or "").strip() or None,
+                    payload.get("default_hostel_no", existing["default_hostel_no"]),
                     vendor_id,
                 ),
             )
@@ -128,6 +137,7 @@ def update_vendor(vendor_id: int, body: VendorUpdate):
             raise HTTPException(status_code=409, detail="Vendor already exists")
 
         row = conn.execute("SELECT * FROM vendors WHERE id = ?", (vendor_id,)).fetchone()
+        audit_service.log(conn, "edit", "vendor", vendor_id, payload)
         return dict(row)
 
 
@@ -139,6 +149,7 @@ def delete_vendor(vendor_id: int):
             raise HTTPException(status_code=404, detail="Vendor not found")
 
         conn.execute("DELETE FROM vendors WHERE id = ?", (vendor_id,))
+        audit_service.log(conn, "delete", "vendor", vendor_id)
         return {"deleted": True, "id": vendor_id}
 
 
@@ -147,6 +158,29 @@ def merge_vendor_entries(req: VendorMergeRequest):
     with get_db() as conn:
         try:
             count = merge_vendors(conn, req.source_vendor_id, req.target_vendor_id)
+            audit_service.log(conn, "merge", "vendor", req.target_vendor_id,
+                              {"merged_from": req.source_vendor_id, "receipts_updated": count})
             return {"merged": True, "receipts_updated": count}
+        except ValueError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.get("/{vendor_id}/suggest-defaults")
+def suggest_defaults(vendor_id: int):
+    """Most common category / hostel on this vendor's existing receipts."""
+    with get_db() as conn:
+        v = conn.execute("SELECT normalized_name FROM vendors WHERE id = ?", (vendor_id,)).fetchone()
+        if not v:
+            raise HTTPException(status_code=404, detail="Vendor not found")
+        return vendor_defaults.suggest(conn, v["normalized_name"])
+
+
+@router.post("/{vendor_id}/apply-defaults")
+def apply_defaults(vendor_id: int):
+    """Fill the vendor's default category/hostel into its receipts that have none
+    (locked receipts are left alone)."""
+    with get_db() as conn:
+        try:
+            return vendor_defaults.apply_to_existing(conn, vendor_id)
         except ValueError as e:
             raise HTTPException(status_code=404, detail=str(e))

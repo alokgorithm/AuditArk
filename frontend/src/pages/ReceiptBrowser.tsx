@@ -8,7 +8,8 @@ import { ImageStrip } from '../components/ImageStrip';
 import { DataTable } from '../components/DataTable';
 import { formatCurrency, formatDate } from '../utils/formatters';
 import type { Receipt } from '../types';
-import { Trash2, ArrowLeft, Download } from 'lucide-react';
+import { Trash2, ArrowLeft, Download, Lock } from 'lucide-react';
+import { IssueIcon } from '../components/IssueBadges';
 import { useModal } from '../components/modal/useModal';
 import { useFieldConfig } from '../hooks/useSettings';
 import AccuracyPill from '../components/AccuracyPill';
@@ -40,7 +41,7 @@ const COLUMN_META: Record<string, { header: string; sortable?: boolean; render?:
       r.status === 'processing' ? 'bg-blue-100 text-blue-700' :
       r.status === 'pending' ? 'bg-slate-100 text-slate-600' :
       'bg-amber-100 text-amber-700'
-    }`}>{r.status}</span>
+    }`}>{r.status === 'locked' && <Lock className="inline w-3 h-3 mr-0.5 -mt-0.5" />}{r.status}</span>
   )},
   confidence: { header: 'Accuracy', sortable: true, render: (r) => <AccuracyPill confidence={r.confidence} /> },
   account_no: { header: 'Account No', sortable: true },
@@ -193,7 +194,14 @@ export default function ReceiptBrowser() {
       return { key: colKey, header: colKey.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()), sortable: true };
     });
 
-    return [checkboxCol, ...dynamicCols];
+    // Validation issues (duplicates, totals that don't add up, bad IFSC...).
+    const issuesCol = {
+      key: '_issues',
+      header: '',
+      render: (r: Receipt) => <IssueIcon issues={r.issues} />,
+    };
+
+    return [checkboxCol, issuesCol, ...dynamicCols];
   }, [tableColumns, selected]);
 
   const isBatchView = !!filters.batch_id;

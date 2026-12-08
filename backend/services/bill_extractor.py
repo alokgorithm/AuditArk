@@ -1119,8 +1119,12 @@ class BillEngine:
         return kept
 
     @classmethod
-    def _extract_doctr_layout(cls, doc) -> Tuple[List[str], List[str], str, float]:
-        """Extract visual row lines, column-filtered vendor lines, flat text, and confidence."""
+    def _extract_doctr_layout(cls, doc, word_scores: Optional[List[Tuple[str, float]]] = None
+                              ) -> Tuple[List[str], List[str], str, float]:
+        """Extract visual row lines, column-filtered vendor lines, flat text, and confidence.
+
+        If `word_scores` is given, (word, confidence) pairs are appended to it so
+        callers can tell how sure OCR was about each extracted field."""
         pages = getattr(doc, "pages", None)
         if not pages:
             return [], [], "", 0.0
@@ -1143,6 +1147,8 @@ class BillEngine:
                     if conf is not None:
                         try:
                             scores.append(float(conf))
+                            if word_scores is not None:
+                                word_scores.append((w.value.strip(), float(conf)))
                         except (TypeError, ValueError):
                             pass
 
@@ -1169,7 +1175,8 @@ class BillEngine:
         sorted_lines, _, full_text, avg_confidence = cls._extract_doctr_layout(doc)
         return sorted_lines, full_text, avg_confidence
 
-    def _ocr_with_layout(self, image_path) -> Tuple[List[str], List[str], str, float]:
+    def _ocr_with_layout(self, image_path, word_scores: Optional[List[Tuple[str, float]]] = None
+                         ) -> Tuple[List[str], List[str], str, float]:
         """Run Baseline DocTR OCR under thread lock and return row lines + vendor lines."""
         img = cv2.imread(str(image_path))
         if img is None:
@@ -1187,7 +1194,7 @@ class BillEngine:
             return [], [], "", 0.0
 
         if hasattr(result, "pages"):
-            return self._extract_doctr_layout(result)
+            return self._extract_doctr_layout(result, word_scores)
 
         # Fallback for mocked/legacy box results
         text_with_pos = []
@@ -1201,6 +1208,8 @@ class BillEngine:
                 if hasattr(result, "scores") and result.scores is not None and i < len(result.scores):
                     try:
                         scores.append(float(result.scores[i]))
+                        if word_scores is not None:
+                            word_scores.extend((w, float(result.scores[i])) for w in txt.split())
                     except (TypeError, ValueError):
                         pass
         else:
@@ -1288,8 +1297,10 @@ class BillEngine:
                       verbose: bool = False) -> Dict[str, Any]:
         """Full pipeline: OCR + Extract."""
         t0 = time.time()
-        sorted_lines, vendor_lines, full_text, avg_confidence = self._ocr_with_layout(image_path)
+        word_scores: List[Tuple[str, float]] = []
+        sorted_lines, vendor_lines, full_text, avg_confidence = self._ocr_with_layout(image_path, word_scores)
         data = self.extract(sorted_lines, full_text, fields=fields, vendor_lines=vendor_lines)
+        data["_word_scores"] = word_scores
 
         data["_filename"] = Path(image_path).name
         data["_ocr_time"] = round(time.time() - t0, 2)

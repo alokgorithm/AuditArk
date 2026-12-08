@@ -10,6 +10,8 @@ import { useToast } from '../hooks/useToast';
 import { useTemplates, useDefaultTemplate, useSetDefaultTemplate } from '../hooks/useTemplates';
 import BackupPanel from '../components/BackupPanel';
 import LicensePanel from '../components/LicensePanel';
+import UsersPanel from '../components/UsersPanel';
+import { SecureBackupPanel, ValidationRulesPanel, WatchFolderPanel } from '../components/AutomationPanels';
 import UpdatesPanel from '../updates/UpdatesPanel';
 
 const PRESET_ICONS: Record<string, typeof Zap> = {
@@ -419,11 +421,19 @@ export default function Settings() {
         </div>
       </div>
 
+      <ValidationRulesPanel />
+
+      <WatchFolderPanel />
+
+      <UsersPanel />
+
       <LicensePanel />
 
       <UpdatesPanel />
 
       <BackupPanel />
+
+      <SecureBackupPanel />
     </div>
   );
 }

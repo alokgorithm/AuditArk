@@ -9,6 +9,36 @@ import sqlite3
 from datetime import datetime
 
 from services.vendor_service import normalize_vendor
+from services import audit_service, vendor_defaults
+
+
+class ReceiptLocked(ValueError):
+    """Raised when changing a receipt an auditor has locked."""
+
+
+def _ensure_unlocked(row) -> None:
+    if row is not None and (row["status"] or "") == "locked":
+        raise ReceiptLocked(f"Receipt {row['id']} is locked. An auditor or admin must unlock it first.")
+
+
+def _json_or_none(value) -> str | None:
+    if value in (None, "", {}):
+        return None
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, sort_keys=True)
+
+
+def _parse_json_dict(value) -> dict | None:
+    if not value:
+        return None
+    if isinstance(value, dict):
+        return value
+    try:
+        parsed = json.loads(value)
+        return parsed if isinstance(parsed, dict) else None
+    except (ValueError, TypeError):
+        return None
 
 
 EDITABLE_FIELDS = {
@@ -110,6 +140,8 @@ def receipt_data_from_ocr(fields: dict) -> dict:
         "discount": fields.get("discount"),
         "po_number": fields.get("po_number"),
         "place_of_supply": fields.get("place_of_supply"),
+        "field_confidence": fields.get("field_confidence"),
+        "ocr_text": fields.get("ocr_text"),
     }
     for f in EXTRA_FIELDS:
         if f in fields and fields[f] is not None:
@@ -122,6 +154,8 @@ def insert_receipt(conn: sqlite3.Connection, data: dict) -> int:
     normalized = normalize_vendor(conn, data.get("vendor"))
     status = data.get("status", "extracted")
     extra_fields_json = _build_extra_fields_json(data)
+    data = dict(data)
+    defaults_applied = vendor_defaults.fill_blanks(conn, normalized, data)
 
     conn.execute(
         """INSERT INTO receipts
@@ -129,9 +163,10 @@ def insert_receipt(conn: sqlite3.Connection, data: dict) -> int:
             amount, tax, total, category, hostel_no, account_no, ifsc,
             remarks, confidence, image_path, image_hash, status,
             gstin, pan, currency, payment_method, due_date,
-            discount, po_number, place_of_supply, extra_fields)
+            discount, po_number, place_of_supply, extra_fields,
+            field_confidence, ocr_text)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                   ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             data["batch_id"],
             data.get("vendor"),
@@ -159,9 +194,19 @@ def insert_receipt(conn: sqlite3.Connection, data: dict) -> int:
             data.get("po_number"),
             data.get("place_of_supply"),
             extra_fields_json,
+            _json_or_none(data.get("field_confidence")),
+            data.get("ocr_text") or None,
         ),
     )
     receipt_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+    audit_service.log(conn, "create", "receipt", receipt_id, {
+        "batch_id": data.get("batch_id"),
+        "vendor": data.get("vendor"),
+        "invoice_no": data.get("invoice_no"),
+        "total": _safe_float(data.get("total")),
+        "status": status,
+        **({"vendor_defaults": defaults_applied} if defaults_applied else {}),
+    })
 
     conn.execute(
         "UPDATE batches SET receipt_count = receipt_count + 1 WHERE id = ?",
@@ -175,8 +220,10 @@ def update_receipt(conn: sqlite3.Connection, receipt_id: int, updates: dict) -> 
     current = conn.execute("SELECT * FROM receipts WHERE id = ?", (receipt_id,)).fetchone()
     if not current:
         raise ValueError(f"Receipt {receipt_id} not found")
+    _ensure_unlocked(current)
 
     vendor_changed = False
+    changes: dict[str, list] = {}
     extra_fields_updated = False
     
     # Load current extra fields
@@ -204,6 +251,7 @@ def update_receipt(conn: sqlite3.Connection, receipt_id: int, updates: dict) -> 
                    VALUES (?, ?, ?, ?, ?)""",
                 (receipt_id, current["batch_id"], field, old_str, new_str),
             )
+            changes[field] = [old_str, new_str]
 
             extra_fields_dict[field] = new_value
             extra_fields_updated = True
@@ -229,6 +277,7 @@ def update_receipt(conn: sqlite3.Connection, receipt_id: int, updates: dict) -> 
                VALUES (?, ?, ?, ?, ?)""",
             (receipt_id, current["batch_id"], field, old_str, new_str),
         )
+        changes[field] = [old_str, new_str]
 
         conn.execute(
             f"UPDATE receipts SET {field} = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
@@ -244,6 +293,9 @@ def update_receipt(conn: sqlite3.Connection, receipt_id: int, updates: dict) -> 
             (json.dumps(extra_fields_dict), receipt_id),
         )
 
+    if changes:
+        audit_service.log(conn, "edit", "receipt", receipt_id, {"changes": changes})
+
     if vendor_changed:
         updated = conn.execute("SELECT vendor FROM receipts WHERE id = ?", (receipt_id,)).fetchone()
         normalized = normalize_vendor(conn, updated["vendor"])
@@ -257,9 +309,12 @@ def update_receipt(conn: sqlite3.Connection, receipt_id: int, updates: dict) -> 
 
 def update_receipt_from_ocr(conn: sqlite3.Connection, receipt_id: int, ocr_fields: dict) -> None:
     """Populate all extracted OCR fields, normalized_vendor, confidence, and extra_fields on retry."""
+    current = conn.execute("SELECT id, status FROM receipts WHERE id = ?", (receipt_id,)).fetchone()
+    _ensure_unlocked(current)
     data = receipt_data_from_ocr(ocr_fields)
     normalized = normalize_vendor(conn, data.get("vendor"))
     extra_fields_json = _build_extra_fields_json(data)
+    vendor_defaults.fill_blanks(conn, normalized, data)
     conn.execute(
         """UPDATE receipts SET
             vendor = ?, normalized_vendor = ?, date = ?, invoice_no = ?,
@@ -268,6 +323,7 @@ def update_receipt_from_ocr(conn: sqlite3.Connection, receipt_id: int, ocr_field
             confidence = ?, gstin = ?, pan = ?, currency = ?,
             payment_method = ?, due_date = ?, discount = ?,
             po_number = ?, place_of_supply = ?, extra_fields = ?,
+            field_confidence = ?, ocr_text = ?,
             status = 'extracted', remarks = NULL,
             updated_at = CURRENT_TIMESTAMP
         WHERE id = ?""",
@@ -293,28 +349,51 @@ def update_receipt_from_ocr(conn: sqlite3.Connection, receipt_id: int, ocr_field
             data.get("po_number"),
             data.get("place_of_supply"),
             extra_fields_json,
+            _json_or_none(data.get("field_confidence")),
+            data.get("ocr_text") or None,
             receipt_id,
         ),
     )
+    audit_service.log(conn, "ocr", "receipt", receipt_id,
+                      {"vendor": data.get("vendor"), "total": _safe_float(data.get("total"))})
 
 
 def update_receipt_status(conn: sqlite3.Connection, receipt_id: int, status: str) -> dict:
-    """Update receipt status (pending/processing/extracted/reviewed/locked)."""
+    """Update receipt status (pending/processing/extracted/reviewed/locked).
+
+    Who may set which status is checked by the route (auth_service.can_set_status).
+    """
+    before = conn.execute("SELECT status FROM receipts WHERE id = ?", (receipt_id,)).fetchone()
+    if not before:
+        raise ValueError(f"Receipt {receipt_id} not found")
     conn.execute(
         "UPDATE receipts SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
         (status, receipt_id),
     )
-    row = conn.execute("SELECT * FROM receipts WHERE id = ?", (receipt_id,)).fetchone()
-    if not row:
-        raise ValueError(f"Receipt {receipt_id} not found")
-    return dict(row)
+    if before["status"] != status:
+        action = {"locked": "lock", "reviewed": "review"}.get(status, "status")
+        if before["status"] == "locked":
+            action = "unlock"
+        audit_service.log(conn, action, "receipt", receipt_id,
+                          {"from": before["status"], "to": status})
+    return get_receipt(conn, receipt_id)
 
 
 def delete_receipt(conn: sqlite3.Connection, receipt_id: int) -> bool:
     """Delete a receipt and its edit history. Returns True if deleted."""
-    row = conn.execute("SELECT batch_id FROM receipts WHERE id = ?", (receipt_id,)).fetchone()
+    row = conn.execute(
+        "SELECT id, batch_id, status, vendor, invoice_no, total, date FROM receipts WHERE id = ?",
+        (receipt_id,),
+    ).fetchone()
     if not row:
         return False
+    _ensure_unlocked(row)
+    # The edit history goes with the receipt, but the audit log keeps a
+    # record of both the receipt and its deletion.
+    audit_service.log(conn, "delete", "receipt", receipt_id, {
+        "vendor": row["vendor"], "invoice_no": row["invoice_no"],
+        "total": row["total"], "date": row["date"], "batch_id": row["batch_id"],
+    })
     conn.execute("DELETE FROM receipt_edits WHERE receipt_id = ?", (receipt_id,))
     conn.execute("DELETE FROM receipts WHERE id = ?", (receipt_id,))
     conn.execute("UPDATE batches SET receipt_count = MAX(receipt_count - 1, 0) WHERE id = ?", (row["batch_id"],))
@@ -323,9 +402,11 @@ def delete_receipt(conn: sqlite3.Connection, receipt_id: int) -> bool:
 
 def delete_receipt_image(conn: sqlite3.Connection, receipt_id: int) -> bool:
     """Remove image reference from receipt (keeps receipt data)."""
-    row = conn.execute("SELECT id FROM receipts WHERE id = ?", (receipt_id,)).fetchone()
+    row = conn.execute("SELECT id, status, image_path FROM receipts WHERE id = ?", (receipt_id,)).fetchone()
     if not row:
         return False
+    _ensure_unlocked(row)
+    audit_service.log(conn, "remove_image", "receipt", receipt_id, {"image_path": row["image_path"]})
     conn.execute(
         "UPDATE receipts SET image_path = NULL, image_hash = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
         (receipt_id,),
@@ -337,8 +418,11 @@ def bulk_delete_receipts(conn: sqlite3.Connection, receipt_ids: list[int]) -> in
     """Delete multiple receipts. Returns count deleted."""
     count = 0
     for rid in receipt_ids:
-        if delete_receipt(conn, rid):
-            count += 1
+        try:
+            if delete_receipt(conn, rid):
+                count += 1
+        except ReceiptLocked:
+            continue  # locked receipts are skipped, not deleted
     return count
 
 
@@ -347,6 +431,7 @@ def get_receipt(conn: sqlite3.Connection, receipt_id: int) -> dict | None:
     if not row:
         return None
     res = dict(row)
+    res["field_confidence"] = _parse_json_dict(res.get("field_confidence"))
     extra_dict = {}
     if res.get("extra_fields"):
         try:

@@ -16,10 +16,12 @@ def init_db():
         # Run migrations FIRST to add missing columns before schema.sql
         # tries to create indexes on them
         _run_migrations(conn)
+        _v22_migrations(conn)
 
         # Now run schema.sql — CREATE TABLE IF NOT EXISTS is safe,
         # and CREATE INDEX IF NOT EXISTS now works because columns exist
         conn.executescript(schema_sql)
+        _sync_fts(conn)
 
         # Seed default settings if not present
         _seed_default_settings(conn)
@@ -294,6 +296,41 @@ def _run_migrations(conn):
         if "source_file" not in tpl_cols:
             conn.execute("ALTER TABLE export_templates ADD COLUMN source_file TEXT")
             print("  Migration: added 'source_file' column to export_templates")
+
+
+# Columns added in 2.2. Tables that don't exist yet get them from schema.sql.
+_V22_COLUMNS = {
+    "receipts": {"field_confidence": "TEXT", "ocr_text": "TEXT"},
+    "staging_receipts": {"field_confidence": "TEXT", "ocr_text": "TEXT"},
+    "vendors": {"default_category": "TEXT", "default_hostel_no": "INTEGER"},
+}
+
+
+def _v22_migrations(conn):
+    for table, cols in _V22_COLUMNS.items():
+        exists = conn.execute(
+            "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", (table,)
+        ).fetchone()[0]
+        if not exists:
+            continue
+        have = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        for col, col_type in cols.items():
+            if col not in have:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {col_type}")
+                print(f"  Migration: added '{col}' column to {table}")
+
+
+def _sync_fts(conn):
+    """(Re)build the search index when it is out of step with receipts.
+
+    Happens on first run after upgrading, and after a migration that rebuilt
+    the receipts table (which drops its triggers).
+    """
+    indexed = conn.execute("SELECT count(*) FROM receipts_fts_docsize").fetchone()[0]
+    total = conn.execute("SELECT count(*) FROM receipts").fetchone()[0]
+    if indexed != total:
+        conn.execute("INSERT INTO receipts_fts(receipts_fts) VALUES('rebuild')")
+        print(f"  Search index rebuilt for {total} receipts")
 
 
 def _upgrade_system_templates(conn):

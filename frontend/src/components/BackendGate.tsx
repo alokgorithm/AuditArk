@@ -234,7 +234,7 @@ export default function BackendGate({ children }: BackendGateProps) {
 
       {/* Footer */}
       <div className="absolute bottom-8 text-white/30 text-xs">
-        v2.1.2 • Offline Financial Data & Reporting
+        v2.2.0 • Offline Financial Data & Reporting
       </div>
     </div>
   );

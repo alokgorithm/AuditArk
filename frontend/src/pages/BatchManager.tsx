@@ -5,6 +5,7 @@ import { FolderPlus, X, Eye, Upload, Trash2 } from 'lucide-react';
 import { formatDate } from '../utils/formatters';
 import { useModal } from '../components/modal/useModal';
 import QueryErrorBanner from '../components/QueryErrorBanner';
+import QueuePanel, { QueueUploadButton } from '../components/QueuePanel';
 
 export default function BatchManager() {
   const navigate = useNavigate();
@@ -94,6 +95,8 @@ export default function BatchManager() {
         </button>
       </div>
 
+      <div className="mb-6 shrink-0"><QueuePanel compact /></div>
+
       <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6">
         {isError ? (
           <div className="col-span-full">
@@ -134,14 +137,20 @@ export default function BatchManager() {
 
               {/* Stage & Review action area */}
               <div className="border-2 border-dashed border-slate-200 rounded-xl p-4 mb-4 text-center">
-                <p className="text-xs text-slate-400 mb-3 font-medium">Add receipts, preview, edit, and push to database</p>
-                <button
-                  onClick={() => handleStageClick(batch.id)}
-                  className="flex items-center justify-center gap-2 mx-auto text-sm bg-primary text-white px-5 py-2 rounded-lg font-medium hover:bg-[#153a5c] transition-colors"
-                >
-                  <Upload size={16} />
-                  <span>Stage &amp; Review</span>
-                </button>
+                <p className="text-xs text-slate-400 mb-3 font-medium">
+                  Queue files to read in the background, or stage them to check each one before saving
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <QueueUploadButton batchId={batch.id} label="Queue files"
+                    className="flex items-center justify-center gap-2 text-sm bg-primary text-white px-4 py-2 rounded-lg font-medium hover:bg-[#153a5c] transition-colors disabled:opacity-50" />
+                  <button
+                    onClick={() => handleStageClick(batch.id)}
+                    className="flex items-center justify-center gap-2 text-sm border border-primary/30 text-primary px-4 py-2 rounded-lg font-medium hover:bg-[#F2F7FB] transition-colors"
+                  >
+                    <Upload size={16} />
+                    <span>Stage &amp; Review</span>
+                  </button>
+                </div>
               </div>
 
               <div className="flex justify-between items-center pt-4 border-t border-slate-100">
@@ -160,7 +169,7 @@ export default function BatchManager() {
                     <Trash2 size={16} />
                   </button>
                   <span className="text-[10px] text-slate-400 bg-slate-100 px-2 py-0.5 rounded">
-                    JPG, PNG, WebP, BMP
+                    Images, PDF, ZIP, CSV
                   </span>
                 </div>
               </div>

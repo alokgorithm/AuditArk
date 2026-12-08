@@ -1,4 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { ConfidenceTag } from './IssueBadges';
+import { confidenceClass } from '../utils/confidence';
+import { useValidationRules } from '../hooks/useReview';
 import { ChevronRight, FileText, Hash, ImageOff, ZoomIn, ZoomOut, RotateCcw, Loader2, Save } from 'lucide-react';
 import type { ReceiptFile } from '../hooks/useFileUpload';
 import type { ReceiptData } from './PushBatchButton';
@@ -125,6 +128,8 @@ const getInitialReceiptData = (file?: ReceiptFile): ReceiptData => ({
 });
 
 const ReceiptPreviewEditor = ({ files, activeIndex, setActiveIndex, receiptDataMap, ocrScanningById, onDraftChange, onApproveReceipt }: ReceiptPreviewEditorProps) => {
+  const { data: validationRules } = useValidationRules();
+  const confThreshold = validationRules?.low_confidence ?? 0.8;
   const activeFile = files[activeIndex];
   const { data: vendors = [] } = useVendors();
   const createVendor = useCreateVendor();
@@ -298,11 +303,20 @@ const ReceiptPreviewEditor = ({ files, activeIndex, setActiveIndex, receiptDataM
   const updateField = (field: keyof ReceiptData, value: string) => {
     if (!activeFile) return;
     const current = receiptDataMap[activeFile.id] ?? getInitialReceiptData(activeFile);
+    // A field a person has typed into is checked, so it's no longer "unsure".
+    let fieldConfidence = current.field_confidence;
+    if (fieldConfidence && field in fieldConfidence) {
+      fieldConfidence = { ...fieldConfidence };
+      delete fieldConfidence[field];
+    }
     onDraftChange(activeFile.id, {
       ...current,
       [field]: value,
+      field_confidence: fieldConfidence,
     });
   };
+
+  const confFor = (field: keyof ReceiptData) => receiptData.field_confidence?.[field];
 
   const matchingVendor = useMemo(() => {
     const normalized = receiptData.vendor.trim().toUpperCase();
@@ -462,11 +476,12 @@ const ReceiptPreviewEditor = ({ files, activeIndex, setActiveIndex, receiptDataM
                       <label
                         key={field}
                         className={`flex flex-col gap-1 rounded-xl border p-2.5 transition-colors ${
-                          receiptData[field] ? 'border-slate-200 bg-white' : 'border-slate-200 bg-slate-50/70'
+                          confidenceClass(confFor(field), confThreshold) || (receiptData[field] ? 'border-slate-200 bg-white' : 'border-slate-200 bg-slate-50/70')
                         }`}
                       >
                         <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
                           {FIELD_LABELS[field]}
+                          <ConfidenceTag conf={confFor(field)} threshold={confThreshold} />
                         </span>
                         <input
                           type="text"
@@ -519,15 +534,16 @@ const ReceiptPreviewEditor = ({ files, activeIndex, setActiveIndex, receiptDataM
                     <label
                       key={field}
                       className={`flex flex-col gap-1 rounded-xl border p-2.5 transition-colors ${
-                        receiptData[field] ? 'border-slate-200 bg-white' : 'border-slate-200 bg-slate-50/70'
+                        confidenceClass(confFor(field), confThreshold) || (receiptData[field] ? 'border-slate-200 bg-white' : 'border-slate-200 bg-slate-50/70')
                       }`}
                     >
                       <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
                         {FIELD_LABELS[field]}
+                        <ConfidenceTag conf={confFor(field)} threshold={confThreshold} />
                       </span>
                       {isRemarks ? (
                         <textarea
-                          value={receiptData[field] ?? ''}
+                          value={(receiptData[field] as string | number | null | undefined) ?? ''}
                           onChange={(event) => updateField(field, event.target.value)}
                           placeholder={FIELD_PLACEHOLDERS[field]}
                           rows={2}
@@ -537,7 +553,7 @@ const ReceiptPreviewEditor = ({ files, activeIndex, setActiveIndex, receiptDataM
                         <input
                           type={isDate ? 'date' : 'text'}
                           inputMode={isNumber ? 'decimal' : 'text'}
-                          value={receiptData[field] ?? ''}
+                          value={(receiptData[field] as string | number | null | undefined) ?? ''}
                           onChange={(event) => updateField(field, event.target.value)}
                           placeholder={FIELD_PLACEHOLDERS[field]}
                           className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-sm text-slate-800 outline-none transition-colors placeholder:text-slate-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-100"

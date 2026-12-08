@@ -1,6 +1,10 @@
 import { useState } from 'react';
-import { Outlet, NavLink } from 'react-router-dom';
-import { LayoutDashboard, Folder, Receipt, Users, BarChart3, Download, X, Globe, Mail, User, Settings, FileStack, KeyRound } from 'lucide-react';
+import { Outlet, NavLink, useNavigate } from 'react-router-dom';
+import { LayoutDashboard, Folder, Receipt, Users, BarChart3, Download, X, Globe, Mail, User, Settings, FileStack, KeyRound, ClipboardCheck, ScanLine, Wallet, History, Search, LogOut } from 'lucide-react';
+import { can, useCurrentUser, useLogout } from '../hooks/useAuth';
+import { ROLE_LABELS } from '../hooks/useAdmin';
+import { useReviewQueue } from '../hooks/useReview';
+import { useQueue } from '../hooks/useQueue';
 import { useLicense } from '../hooks/useLicense';
 import UpdateProvider from '../updates/UpdateProvider';
 import UpdateBanner from '../updates/UpdateBanner';
@@ -11,15 +15,27 @@ import appLogo from '../assets/app_logo.png';
 export default function Layout() {
   const [isAboutOpen, setIsAboutOpen] = useState(false);
   const { data: lic } = useLicense();
+  const me = useCurrentUser();
+  const logout = useLogout();
+  const navigate = useNavigate();
+  const [q, setQ] = useState('');
+  const { data: review } = useReviewQueue();
+  const { data: queue } = useQueue();
+  const toReview = review?.counts.total ?? 0;
+  const inQueue = (queue?.counts.queued ?? 0) + (queue?.counts.running ?? 0);
 
-  const navItems = [
+  const navItems: { name: string; path: string; icon: React.ReactNode; badge?: number }[] = [
     { name: 'Dashboard', path: '/', icon: <LayoutDashboard size={20} /> },
     { name: 'Batches', path: '/batches', icon: <Folder size={20} /> },
+    { name: 'OCR Queue', path: '/queue', icon: <ScanLine size={20} />, badge: inQueue },
+    { name: 'Review', path: '/review', icon: <ClipboardCheck size={20} />, badge: toReview },
     { name: 'Receipts', path: '/receipts', icon: <Receipt size={20} /> },
     { name: 'Vendors', path: '/vendors', icon: <Users size={20} /> },
+    { name: 'Budgets', path: '/budgets', icon: <Wallet size={20} /> },
     { name: 'Reports', path: '/reports', icon: <BarChart3 size={20} /> },
     { name: 'Templates', path: '/templates', icon: <FileStack size={20} /> },
     { name: 'Exports', path: '/exports', icon: <Download size={20} /> },
+    ...(can.audit(me.role) ? [{ name: 'History', path: '/history', icon: <History size={20} /> }] : []),
   ];
 
   return (
@@ -39,19 +55,34 @@ export default function Layout() {
             <p className="text-[9px] text-white/60 tracking-wider uppercase mt-0.5">Financial Ledger</p>
           </div>
         </div>
-        <nav className="flex-1 px-4 py-4 space-y-2 overflow-y-auto">
+        <form className="px-4 pt-4" onSubmit={(e) => {
+          e.preventDefault();
+          if (q.trim()) navigate(`/search?q=${encodeURIComponent(q.trim())}`);
+        }}>
+          <div className="relative">
+            <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-white/50" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search receipts…"
+              className="w-full rounded-lg bg-white/10 pl-8 pr-2 py-2 text-sm text-white placeholder-white/50 outline-none focus:bg-white/15 focus:ring-1 focus:ring-white/30" />
+          </div>
+        </form>
+        <nav className="flex-1 px-4 py-3 space-y-1 overflow-y-auto">
           {navItems.map((item) => (
             <NavLink
               key={item.name}
               to={item.path}
               className={({ isActive }) =>
-                `flex items-center space-x-3 px-4 py-3 rounded-lg transition-colors ${
+                `flex items-center space-x-3 px-4 py-2.5 rounded-lg transition-colors ${
                   isActive ? 'bg-[#F2F7FB] text-[#1F4E79] font-semibold' : 'hover:bg-white/10 text-slate-300 hover:text-white'
                 }`
               }
             >
               {item.icon}
-              <span>{item.name}</span>
+              <span className="flex-1">{item.name}</span>
+              {!!item.badge && (
+                <span className="min-w-[1.25rem] text-center rounded-full bg-amber-400 text-[#1F4E79] text-[10px] font-bold px-1.5 py-0.5">
+                  {item.badge > 999 ? '999+' : item.badge}
+                </span>
+              )}
             </NavLink>
           ))}
         </nav>
@@ -70,6 +101,18 @@ export default function Layout() {
                   : lic.state === 'trial_expired' ? 'Trial ended — enter key' : 'License expired — renew'}
               </span>
             </NavLink>
+          )}
+          {me.loginsEnabled && (
+            <div className="mb-2 flex items-center gap-2 rounded-lg bg-white/5 px-3 py-2 text-xs">
+              <User size={14} className="shrink-0 text-white/70" />
+              <div className="min-w-0 flex-1">
+                <div className="truncate font-semibold">{me.username}</div>
+                <div className="text-white/60">{ROLE_LABELS[me.role]}</div>
+              </div>
+              <button onClick={() => logout.mutate()} title="Sign out" className="p-1 rounded hover:bg-white/10">
+                <LogOut size={14} />
+              </button>
+            </div>
           )}
           <div className="border-t border-white/20 pt-2">
             <NavLink

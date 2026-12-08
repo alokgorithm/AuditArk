@@ -6,6 +6,8 @@ import type { Vendor } from '../types';
 import { useModal } from '../components/modal/useModal';
 import { useToast } from '../hooks/useToast';
 import QueryErrorBanner from '../components/QueryErrorBanner';
+import { useQueryClient } from '@tanstack/react-query';
+import { apiClient, errorMessage } from '../api/client';
 
 const VendorPage = () => {
   const { data: vendors = [], isLoading, isError, error, refetch } = useVendors();
@@ -14,6 +16,7 @@ const VendorPage = () => {
   const deleteVendor = useDeleteVendor();
   const { openConfirm } = useModal();
   const { addToast } = useToast();
+  const qc = useQueryClient();
 
   const [search, setSearch] = useState('');
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -97,9 +100,29 @@ const VendorPage = () => {
               { id: editingVendor.id, payload },
               {
                 onSuccess: () => {
+                  const vendor = editingVendor;
                   setIsFormOpen(false);
                   setEditingVendor(null);
                   addToast('Vendor updated', 'success');
+                  const defaultsChanged =
+                    (payload.default_category ?? null) !== (vendor.default_category ?? null) ||
+                    (payload.default_hostel_no ?? null) !== (vendor.default_hostel_no ?? null);
+                  if (defaultsChanged && (payload.default_category || payload.default_hostel_no != null)) {
+                    openConfirm({
+                      title: 'Fill in past receipts too?',
+                      message: `Set the default category / hostel on ${vendor.name}'s existing receipts where they are blank? Receipts that already have values, and locked receipts, are not changed.`,
+                      confirmText: 'Fill them in',
+                      cancelText: 'Only new receipts',
+                      onConfirm: () => {
+                        apiClient.post<{ updated: number }>(`/api/vendors/${vendor.id}/apply-defaults`)
+                          .then(({ data }) => {
+                            addToast(`${data.updated} receipt${data.updated === 1 ? '' : 's'} updated`, 'success');
+                            void qc.invalidateQueries({ queryKey: ['receipts'] });
+                          })
+                          .catch((err) => addToast(errorMessage(err, 'Could not update receipts'), 'error'));
+                      },
+                    });
+                  }
                 },
                 onError: () => addToast('Failed to update vendor', 'error'),
               },

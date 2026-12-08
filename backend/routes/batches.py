@@ -5,7 +5,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form
+from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
 
@@ -22,6 +22,7 @@ from services.upload_service import (
     save_image,
 )
 from services.receipt_service import insert_receipt, compute_image_hash, check_duplicate
+from services import audit_service, auth_service
 
 router = APIRouter(prefix="/api/batches", tags=["batches"])
 
@@ -64,6 +65,7 @@ def create_batch(batch: BatchCreate):
         row = conn.execute(
             "SELECT * FROM batches WHERE id = last_insert_rowid()"
         ).fetchone()
+        audit_service.log(conn, "create", "batch", row["id"], {"name": batch.name})
         return dict(row)
 
 
@@ -113,6 +115,7 @@ async def upload_files(batch_id: int, files: list[UploadFile] = File(...)):
 
 @router.post("/{batch_id}/push")
 async def push_batch(
+    request: Request,
     batch_id: int,
     files: list[UploadFile] = File(default=[]),
     receipts_json: str = Form(...),
@@ -137,10 +140,15 @@ async def push_batch(
         fname = f.filename or "unknown"
         file_contents[fname] = await read_upload_limited(f, MAX_UPLOAD_IMAGE_BYTES, fname)
 
-    return await run_in_threadpool(_run_push, batch_id, receipts, file_contents)
+    # Staged receipts were checked by a person, so they arrive "reviewed" --
+    # unless that person's role may not mark receipts reviewed.
+    role = getattr(request.state, "role", "admin")
+    status = "reviewed" if auth_service.can_set_status(role, None, "reviewed") else "extracted"
+    return await run_in_threadpool(_run_push, batch_id, receipts, file_contents, status)
 
 
-def _run_push(batch_id: int, receipts: list, file_contents: dict[str, bytes]) -> dict:
+def _run_push(batch_id: int, receipts: list, file_contents: dict[str, bytes],
+              status: str = "reviewed") -> dict:
     """Blocking part of a push. The connection must be opened in this thread."""
     with get_db() as conn:
         batch = conn.execute(
@@ -223,9 +231,11 @@ def _run_push(batch_id: int, receipts: list, file_contents: dict[str, bytes]) ->
                 "place_of_supply": r.get("place_of_supply") or None,
                 "extra_fields": r.get("extra_fields") or None,
                 "confidence": r.get("confidence") if r.get("confidence") is not None else None,
+                "field_confidence": r.get("field_confidence") or None,
+                "ocr_text": r.get("ocr_text") or None,
                 "image_path": img_path,
                 "image_hash": img_hash,
-                "status": "reviewed",
+                "status": status,
             }
             # Copy flat extra fields from frontend request so they get persisted into extra_fields JSON blob
             for f in ["amount_paid", "amount_remaining", "shipping_amount", "order_number", "waybill_number", "phone", "email", "customer_name", "billing_address", "shipping_address", "items_count"]:
@@ -259,6 +269,7 @@ def delete_batch(batch_id: int):
 
         # Delete the batch record
         conn.execute("DELETE FROM batches WHERE id = ?", (batch_id,))
+        audit_service.log(conn, "delete", "batch", batch_id)
 
     # Clean up temporary images in data/staging/{batch_id}/
     staging_batch_dir = STAGING_DIR / str(batch_id)

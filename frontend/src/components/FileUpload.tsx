@@ -158,6 +158,8 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
           billing_address: current.billing_address || extracted.billing_address || '',
           shipping_address: current.shipping_address || extracted.shipping_address || '',
           items_count: current.items_count || extracted.items_count || '',
+          field_confidence: extracted.field_confidence ?? current.field_confidence ?? null,
+          ocr_text: extracted.ocr_text || current.ocr_text || '',
         };
 
         return { ...prev, [file.id]: next };
@@ -287,6 +289,8 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
           billing_address: draft.billing_address || '',
           shipping_address: draft.shipping_address || '',
           items_count: draft.items_count || '',
+          field_confidence: draft.field_confidence ?? null,
+          ocr_text: draft.ocr_text || '',
         };
       }
 
@@ -340,6 +344,8 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
       billing_address: currentDataMap[f.id]?.billing_address || '',
       shipping_address: currentDataMap[f.id]?.shipping_address || '',
       items_count: currentDataMap[f.id]?.items_count || '',
+      field_confidence: currentDataMap[f.id]?.field_confidence ?? null,
+      ocr_text: currentDataMap[f.id]?.ocr_text || '',
       filename: f.file.name,
     }));
 

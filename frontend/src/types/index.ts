@@ -37,8 +37,20 @@ export interface Receipt {
   billing_address?: string | null;
   shipping_address?: string | null;
   items_count?: string | null;
+  /** OCR certainty per field, 0..1 (vendor, invoice_no, date, amount, tax, total, gstin...). */
+  field_confidence?: Record<string, number> | null;
+  /** Problems found by the validation rules (on list/detail responses). */
+  issues?: ReceiptIssue[] | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface ReceiptIssue {
+  code: string;
+  level: 'error' | 'warning' | 'info';
+  field: string | null;
+  message: string;
+  related_id?: number;
 }
 
 export interface FieldConfig {
@@ -81,6 +93,8 @@ export interface Vendor {
   ifsc?: string | null;
   bank_name?: string | null;
   default_amount?: number | null;
+  default_category?: string | null;
+  default_hostel_no?: number | null;
   remarks?: string | null;
   created_at?: string;
   updated_at?: string;

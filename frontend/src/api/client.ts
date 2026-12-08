@@ -25,15 +25,59 @@ export function isAuthError(error: unknown): boolean {
   return (error as { response?: { status?: number } })?.response?.status === 401;
 }
 
+/** 401 because nobody is signed in (logins are on) — not an engine problem. */
+export function isLoginRequired(error: unknown): boolean {
+  const r = (error as { response?: { status?: number; data?: { code?: string } } })?.response;
+  return r?.status === 401 && r?.data?.code === 'login_required';
+}
+
+// ── user session (only used once logins are turned on) ──────────────────
+// Kept in sessionStorage so a page reload doesn't sign you out, but closing
+// the app does.
+const SESSION_KEY = 'auditark.session';
+let sessionToken: string | null = sessionStorage.getItem(SESSION_KEY);
+if (sessionToken) apiClient.defaults.headers.common['X-Session'] = sessionToken;
+
+export function setSession(token: string | null): void {
+  sessionToken = token;
+  if (token) {
+    sessionStorage.setItem(SESSION_KEY, token);
+    apiClient.defaults.headers.common['X-Session'] = token;
+  } else {
+    sessionStorage.removeItem(SESSION_KEY);
+    delete apiClient.defaults.headers.common['X-Session'];
+  }
+}
+
+export function getSession(): string | null {
+  return sessionToken;
+}
+
+type LoginRequiredListener = () => void;
+const loginRequiredListeners = new Set<LoginRequiredListener>();
+
+export function onLoginRequired(listener: LoginRequiredListener): () => void {
+  loginRequiredListeners.add(listener);
+  return () => loginRequiredListeners.delete(listener);
+}
+
 apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (isAuthError(error)) {
+    if (isLoginRequired(error)) {
+      loginRequiredListeners.forEach((fn) => fn());
+    } else if (isAuthError(error)) {
       authFailureListeners.forEach((fn) => fn());
     }
     return Promise.reject(error);
   }
 );
+
+/** Message from a failed request, for toasts. */
+export function errorMessage(err: unknown, fallback: string): string {
+  const detail = (err as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
+  return typeof detail === 'string' && detail ? detail : fallback;
+}
 
 /** Open the folder holding backend.log (desktop app only). */
 export async function openLogsDir(): Promise<void> {
@@ -108,7 +152,9 @@ export async function initApiToken(): Promise<void> {
 
 /** Headers for requests made outside apiClient (e.g. raw fetch). */
 export function authHeaders(): Record<string, string> {
-  return apiToken ? { 'X-API-Token': apiToken } : {};
+  const h: Record<string, string> = apiToken ? { 'X-API-Token': apiToken } : {};
+  if (sessionToken) h['X-Session'] = sessionToken;
+  return h;
 }
 
 /**
@@ -116,6 +162,11 @@ export function authHeaders(): Record<string, string> {
  * where custom headers can't be sent.
  */
 export function withToken(url: string): string {
-  if (!apiToken || !url) return url;
-  return `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(apiToken)}`;
+  if (!url) return url;
+  const params = [
+    apiToken ? `token=${encodeURIComponent(apiToken)}` : '',
+    sessionToken ? `session=${encodeURIComponent(sessionToken)}` : '',
+  ].filter(Boolean);
+  if (!params.length) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}${params.join('&')}`;
 }

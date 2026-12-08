@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ValidationError
 
 from config import DATA_DIR
@@ -14,8 +14,9 @@ from services.receipt_service import (
     update_receipt, get_receipt, get_receipt_edits,
     update_receipt_status, update_receipt_from_ocr,
     delete_receipt, delete_receipt_image, bulk_delete_receipts,
-    insert_receipt,
+    insert_receipt, ReceiptLocked,
 )
+from services import auth_service, validation_service
 from services.query_engine import query_receipts
 from services.ocr_service import process_receipt_image
 
@@ -39,6 +40,9 @@ def list_receipts(
             hostel_no=hostel_no, batch_id=batch_id, category=category,
             date_from=date_from, date_to=date_to,
         )
+        ctx = validation_service.build_context(conn)
+        for r in results:
+            r["issues"] = validation_service.validate(r, ctx)
         # One malformed row (bad date/number from an old import) used to fail
         # validation for the whole list, so the UI showed no receipts at all.
         # Validate row by row and drop only the bad ones.
@@ -57,6 +61,7 @@ def get_single_receipt(receipt_id: int):
         receipt = get_receipt(conn, receipt_id)
         if not receipt:
             raise HTTPException(status_code=404, detail="Receipt not found")
+        receipt["issues"] = validation_service.validate(receipt, validation_service.build_context(conn))
         return receipt
 
 
@@ -65,9 +70,12 @@ def update_single_receipt(receipt_id: int, updates: ReceiptUpdate):
     with get_db() as conn:
         try:
             updated = update_receipt(conn, receipt_id, updates.model_dump(exclude_none=True))
-            return updated
+        except ReceiptLocked as e:
+            raise HTTPException(status_code=423, detail=str(e))
         except ValueError as e:
             raise HTTPException(status_code=404, detail=str(e))
+        updated["issues"] = validation_service.validate(updated, validation_service.build_context(conn))
+        return updated
 
 
 @router.get("/{receipt_id}/edits", response_model=list[EditRecord])
@@ -83,12 +91,44 @@ class StatusUpdate(BaseModel):
 
 
 @router.patch("/{receipt_id}/status")
-def patch_status(receipt_id: int, body: StatusUpdate):
+def patch_status(receipt_id: int, body: StatusUpdate, request: Request):
     with get_db() as conn:
-        try:
-            return update_receipt_status(conn, receipt_id, body.status)
-        except ValueError as e:
-            raise HTTPException(status_code=404, detail=str(e))
+        row = conn.execute("SELECT status FROM receipts WHERE id = ?", (receipt_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Receipt not found")
+        if body.status not in auth_service.STATUS_ROLES:
+            raise HTTPException(status_code=400, detail=f"Unknown status: {body.status}")
+        # Without logins everyone is effectively an admin.
+        role = getattr(request.state, "role", "admin")
+        if not auth_service.can_set_status(role, row["status"], body.status):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Your role ({role}) can't change a {row['status'] or 'new'} receipt to {body.status}.",
+            )
+        return update_receipt_status(conn, receipt_id, body.status)
+
+
+class BulkStatusUpdate(BaseModel):
+    ids: list[int]
+    status: str
+
+
+@router.post("/bulk-status")
+def bulk_status(body: BulkStatusUpdate, request: Request):
+    """Mark many receipts reviewed (or locked) at once, e.g. a whole batch."""
+    role = getattr(request.state, "role", "admin")
+    if body.status not in auth_service.STATUS_ROLES:
+        raise HTTPException(status_code=400, detail=f"Unknown status: {body.status}")
+    changed, skipped = 0, []
+    with get_db() as conn:
+        for rid in body.ids:
+            row = conn.execute("SELECT status FROM receipts WHERE id = ?", (rid,)).fetchone()
+            if not row or not auth_service.can_set_status(role, row["status"], body.status):
+                skipped.append(rid)
+                continue
+            update_receipt_status(conn, rid, body.status)
+            changed += 1
+    return {"changed": changed, "skipped": skipped}
 
 
 # --- Delete ---
@@ -96,7 +136,11 @@ def patch_status(receipt_id: int, body: StatusUpdate):
 @router.delete("/{receipt_id}")
 def delete_single_receipt(receipt_id: int):
     with get_db() as conn:
-        if delete_receipt(conn, receipt_id):
+        try:
+            deleted = delete_receipt(conn, receipt_id)
+        except ReceiptLocked as e:
+            raise HTTPException(status_code=423, detail=str(e))
+        if deleted:
             return {"deleted": True, "id": receipt_id}
         raise HTTPException(status_code=404, detail="Receipt not found")
 
@@ -104,7 +148,11 @@ def delete_single_receipt(receipt_id: int):
 @router.delete("/{receipt_id}/image")
 def remove_image(receipt_id: int):
     with get_db() as conn:
-        if delete_receipt_image(conn, receipt_id):
+        try:
+            removed = delete_receipt_image(conn, receipt_id)
+        except ReceiptLocked as e:
+            raise HTTPException(status_code=423, detail=str(e))
+        if removed:
             return {"image_removed": True, "id": receipt_id}
         raise HTTPException(status_code=404, detail="Receipt not found")
 

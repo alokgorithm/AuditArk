@@ -76,6 +76,7 @@ def build():
         "--hidden-import=rapidfuzz",
         "--hidden-import=pypdf",
         "--hidden-import=cryptography.hazmat.primitives.asymmetric.ed25519",
+        "--hidden-import=cryptography.hazmat.primitives.ciphers.aead",
         # ── Exclude heavy packages NOT needed ──
         "--exclude-module=torchaudio",
         "--exclude-module=pygame",

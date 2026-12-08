@@ -115,6 +115,8 @@ class ReceiptResponse(BaseModel):
     billing_address: Optional[str] = None
     shipping_address: Optional[str] = None
     items_count: Optional[int] = None
+    field_confidence: Optional[dict] = None
+    issues: Optional[list[dict]] = None
     created_at: str
     updated_at: str
 
@@ -142,6 +144,8 @@ class VendorResponse(BaseModel):
     bank_name: Optional[str] = None
     default_amount: Optional[float] = 0
     remarks: Optional[str] = None
+    default_category: Optional[str] = None
+    default_hostel_no: Optional[int] = None
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
 
@@ -153,6 +157,8 @@ class VendorCreate(BaseModel):
     bank_name: Optional[str] = None
     default_amount: Optional[float] = 0
     remarks: Optional[str] = None
+    default_category: Optional[str] = None
+    default_hostel_no: Optional[int] = None
 
 
 class VendorUpdate(BaseModel):
@@ -162,6 +168,8 @@ class VendorUpdate(BaseModel):
     bank_name: Optional[str] = None
     default_amount: Optional[float] = None
     remarks: Optional[str] = None
+    default_category: Optional[str] = None
+    default_hostel_no: Optional[int] = None
 
 
 class VendorMergeRequest(BaseModel):

@@ -8,6 +8,7 @@ import { BarChart3, Download, FileStack } from 'lucide-react';
 import { formatCurrency } from '../utils/formatters';
 import ExportFlowModal from '../components/ExportFlowModal';
 import QueryErrorBanner from '../components/QueryErrorBanner';
+import AccountingExportPanel from '../components/AccountingExportPanel';
 
 /**
  * Exports = turn the bills you pick into a file (PDF, Excel, CSV, voucher,
@@ -22,7 +23,7 @@ export default function Exports() {
   const grandTotal = data?.receipts?.reduce((sum, r) => sum + (r.total || 0), 0) || 0;
 
   return (
-    <div className="p-8 h-full flex flex-col space-y-6">
+    <div className="p-8 h-full flex flex-col space-y-6 overflow-auto">
       <div>
         <h1 className="text-2xl font-bold text-primary">Exports</h1>
         <p className="text-sm text-slate-500 mt-1">
@@ -78,6 +79,8 @@ export default function Exports() {
             <span>Export</span>
           </button>
         </div>
+
+        <AccountingExportPanel filters={filters} />
 
         <div className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
           <BarChart3 size={18} className="text-[#1F4E79] shrink-0 mt-0.5" />

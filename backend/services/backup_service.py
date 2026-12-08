@@ -20,7 +20,7 @@ from pathlib import Path
 
 from config import DATA_DIR, DB_PATH
 
-APP_VERSION = "2.1.2"
+APP_VERSION = "2.2.0"
 BACKUPS_DIR = DATA_DIR / "backups"
 FILE_DIRS = ("images", "staging", "logos")
 KINDS = ("manual", "auto", "pre-restore")
@@ -94,6 +94,19 @@ def create_backup(kind: str = "manual") -> dict:
         name = f"auditark-backup-{kind}-{stamp}-{n}.zip"
         n += 1
 
+    partial = folder / (name + ".partial")
+    write_backup_zip(partial, kind)
+    partial.replace(folder / name)
+    return _describe(folder / name)
+
+
+def write_backup_zip(dest: Path, kind: str, include_keys: bool = False) -> dict:
+    """Write a backup zip to `dest`. Returns its manifest.
+
+    include_keys adds DATA_DIR/keys (audit signing key etc.). Only encrypted
+    backups do that: a plain zip with the keys would let anyone holding it
+    forge audit-log signatures.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         db_copy = Path(tmp) / "receipts.db"
         counts = _snapshot_db(db_copy)
@@ -103,23 +116,22 @@ def create_backup(kind: str = "manual") -> dict:
             "kind": kind,
             "created_at": datetime.now().isoformat(timespec="seconds"),
             "counts": counts,
+            "includes_keys": include_keys,
         }
-        partial = folder / (name + ".partial")
-        with zipfile.ZipFile(partial, "w") as zf:
+        dirs = FILE_DIRS + (("keys",) if include_keys else ())
+        with zipfile.ZipFile(dest, "w") as zf:
             zf.writestr("manifest.json", json.dumps(manifest, indent=2))
             zf.write(db_copy, "receipts.db", compress_type=zipfile.ZIP_DEFLATED)
-            for dirname in FILE_DIRS:
+            for dirname in dirs:
                 root = DATA_DIR / dirname
                 if not root.is_dir():
                     continue
                 for file in root.rglob("*"):
-                    if file.is_file():
+                    if file.is_file() and not file.name.endswith(".tmp"):
                         # Images are already compressed; storing is much faster.
                         zf.write(file, file.relative_to(DATA_DIR).as_posix(),
                                  compress_type=zipfile.ZIP_STORED)
-        partial.replace(folder / name)
-
-    return _describe(folder / name)
+    return manifest
 
 
 def delete_backup(name: str) -> None:
@@ -135,7 +147,12 @@ def copy_backup_to(name: str, dest: str) -> str:
     return str(target)
 
 
-def _validate_members(zf: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+# Keys restored from an encrypted backup. backup.key (this PC's backup
+# password) is deliberately not overwritten.
+RESTORABLE_KEYS = {"keys/audit.key", "keys/admin_recovery.hash"}
+
+
+def _validate_members(zf: zipfile.ZipFile, allow_keys: bool = False) -> list[zipfile.ZipInfo]:
     """Return the file entries to extract, rejecting anything that could escape DATA_DIR."""
     names = zf.namelist()
     if "receipts.db" not in names:
@@ -151,9 +168,11 @@ def _validate_members(zf: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
             or "\\" in name
             or ":" in name
             or ".." in parts
-            or parts[0] not in FILE_DIRS
+            or (parts[0] not in FILE_DIRS and not (allow_keys and parts[0] == "keys"))
         ):
             raise BackupError(f"Unexpected entry in backup: {name!r}")
+        if parts[0] == "keys" and name not in RESTORABLE_KEYS:
+            continue
         files.append(info)
     return files
 
@@ -172,7 +191,7 @@ def _check_db(path: Path) -> None:
         conn.close()
 
 
-def restore_backup(zip_path: Path) -> dict:
+def restore_backup(zip_path: Path, allow_keys: bool = False, display_name: str | None = None) -> dict:
     """Replace current data with the backup's contents.
 
     Validates everything before touching live data, then takes a
@@ -183,7 +202,7 @@ def restore_backup(zip_path: Path) -> dict:
         raise BackupError("File is not a zip archive")
 
     with zipfile.ZipFile(zip_path) as zf, tempfile.TemporaryDirectory() as tmp:
-        files = _validate_members(zf)
+        files = _validate_members(zf, allow_keys=allow_keys)
         db_copy = Path(zf.extract("receipts.db", tmp))
         _check_db(db_copy)
 
@@ -210,7 +229,17 @@ def restore_backup(zip_path: Path) -> dict:
     from database.init_db import init_db
     init_db()
 
-    return {"restored_from": zip_path.name, "files_restored": len(files), "safety_backup": safety["name"]}
+    # The restored DB has its own users and audit log.
+    from services import audit_service, auth_service
+    auth_service.invalidate_cache()
+    audit_service.reset_head()
+    from database.connection import get_db
+    with get_db() as conn:
+        audit_service.log(conn, "restore", "backup", display_name or zip_path.name,
+                          {"files_restored": len(files), "safety_backup": safety["name"]})
+
+    return {"restored_from": display_name or zip_path.name, "files_restored": len(files),
+            "safety_backup": safety["name"]}
 
 
 def auto_backup_if_due(max_age: timedelta = timedelta(hours=24), keep: int = AUTO_KEEP) -> dict | None:

@@ -202,6 +202,9 @@ async def scan_receipt(file: UploadFile = File(...)):
         "billing_address": fields.get("billing_address") or "",
         "shipping_address": fields.get("shipping_address") or "",
         "items_count": str(fields.get("items_count")) if fields.get("items_count") is not None else "",
+        # How sure OCR was per field (0..1), and the raw text for search.
+        "field_confidence": fields.get("field_confidence") or {},
+        "ocr_text": fields.get("ocr_text") or "",
         **extra,
     }
 

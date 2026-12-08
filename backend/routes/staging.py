@@ -42,6 +42,22 @@ def _check_columns_once():
 # SAVE DRAFTS — multipart: images + metadata JSON
 # =====================================================
 
+def _json_dict_or_none(value) -> str | None:
+    if isinstance(value, dict) and value:
+        return json.dumps(value, sort_keys=True)
+    if isinstance(value, str) and value.strip().startswith("{"):
+        return value
+    return None
+
+
+def _parse_dict(value) -> dict:
+    try:
+        parsed = json.loads(value) if value else {}
+        return parsed if isinstance(parsed, dict) else {}
+    except (ValueError, TypeError):
+        return {}
+
+
 @router.post("/{batch_id}/save")
 async def save_drafts(
     batch_id: int,
@@ -135,9 +151,10 @@ async def save_drafts(
                    (batch_id, vendor, date, invoice_no, amount, tax, total,
                     hostel_no, account_no, ifsc, remarks, status, image_path,
                     gstin, pan, currency, payment_method, due_date, discount,
-                    po_number, place_of_supply, extra_fields, confidence)
+                    po_number, place_of_supply, extra_fields, confidence,
+                    field_confidence, ocr_text)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?,
-                           ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                           ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     batch_id,
                     entry.get("vendor", ""),
@@ -161,6 +178,8 @@ async def save_drafts(
                     entry.get("place_of_supply") or None,
                     extra_fields_json,
                     safe_float(entry.get("confidence")),
+                    _json_dict_or_none(entry.get("field_confidence")),
+                    entry.get("ocr_text") or None,
                 ),
             )
             saved += 1
@@ -182,7 +201,8 @@ def load_drafts(batch_id: int):
             """SELECT id, vendor, date, invoice_no, amount, tax, total,
                       hostel_no, account_no, ifsc, remarks, status, image_path,
                       gstin, pan, currency, payment_method, due_date, discount,
-                      po_number, place_of_supply, extra_fields, confidence
+                      po_number, place_of_supply, extra_fields, confidence,
+                      field_confidence, ocr_text
                FROM staging_receipts
                WHERE batch_id = ?
                ORDER BY id""",
@@ -238,6 +258,8 @@ def load_drafts(batch_id: int):
             "po_number": row["po_number"] or "",
             "place_of_supply": row["place_of_supply"] or "",
             "confidence": row["confidence"] if row["confidence"] is not None else None,
+            "field_confidence": _parse_dict(row["field_confidence"]),
+            "ocr_text": row["ocr_text"] or "",
         }
 
         # Add the 11 extra fields

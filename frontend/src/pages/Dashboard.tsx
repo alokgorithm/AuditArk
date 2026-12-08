@@ -3,6 +3,8 @@ import { useBatches } from '../hooks/useBatches';
 import { formatCurrency, formatDate } from '../utils/formatters';
 import { Receipt, Folder, Users, DollarSign } from 'lucide-react';
 import QueryErrorBanner from '../components/QueryErrorBanner';
+import SpendingTrendChart from '../components/SpendingTrendChart';
+import BudgetMeters from '../components/BudgetMeters';
 
 export default function Dashboard() {
   // Counts and totals come from /api/stats instead of downloading every receipt.
@@ -79,6 +81,11 @@ export default function Dashboard() {
             </div>
           </div>
         ))}
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 mb-8">
+        <div className="xl:col-span-2 min-w-0"><SpendingTrendChart /></div>
+        <div className="min-w-0"><BudgetMeters /></div>
       </div>
 
       <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">

@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Wand2 } from 'lucide-react';
 import Modal from './modal/Modal';
+import { apiClient, errorMessage } from '../api/client';
+import { useToast } from '../hooks/useToast';
 import type { Vendor } from '../types';
 import type { VendorPayload } from '../hooks/useVendors';
 
@@ -18,6 +21,8 @@ type FormState = {
   ifsc: string;
   bank_name: string;
   default_amount: string;
+  default_category: string;
+  default_hostel_no: string;
   remarks: string;
 };
 
@@ -27,6 +32,8 @@ const emptyState: FormState = {
   ifsc: '',
   bank_name: '',
   default_amount: '',
+  default_category: '',
+  default_hostel_no: '',
   remarks: '',
 };
 
@@ -36,6 +43,8 @@ const toPayload = (state: FormState): VendorPayload => ({
   ifsc: state.ifsc.trim() || undefined,
   bank_name: state.bank_name.trim() || undefined,
   default_amount: state.default_amount.trim() ? Number(state.default_amount) : 0,
+  default_category: state.default_category.trim() || null,
+  default_hostel_no: state.default_hostel_no.trim() ? Number(state.default_hostel_no) : null,
   remarks: state.remarks.trim() || undefined,
 });
 
@@ -48,6 +57,30 @@ const VendorFormModal = ({
   onSubmit,
 }: VendorFormModalProps) => {
   const [form, setForm] = useState<FormState>(emptyState);
+  const { addToast } = useToast();
+  const [suggesting, setSuggesting] = useState(false);
+
+  const suggest = async () => {
+    if (!initialVendor) return;
+    setSuggesting(true);
+    try {
+      const { data } = await apiClient.get<{ category: string | null; hostel_no: number | null; receipts: number }>(
+        `/api/vendors/${initialVendor.id}/suggest-defaults`);
+      if (!data.category && data.hostel_no == null) {
+        addToast('No category or hostel on this vendor’s receipts yet', 'info');
+        return;
+      }
+      setForm((prev) => ({
+        ...prev,
+        default_category: prev.default_category || data.category || '',
+        default_hostel_no: prev.default_hostel_no || (data.hostel_no != null ? String(data.hostel_no) : ''),
+      }));
+    } catch (err) {
+      addToast(errorMessage(err, 'Could not get suggestions'), 'error');
+    } finally {
+      setSuggesting(false);
+    }
+  };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -59,6 +92,8 @@ const VendorFormModal = ({
         ifsc: initialVendor.ifsc ?? '',
         bank_name: initialVendor.bank_name ?? '',
         default_amount: String(initialVendor.default_amount ?? 0),
+        default_category: initialVendor.default_category ?? '',
+        default_hostel_no: initialVendor.default_hostel_no != null ? String(initialVendor.default_hostel_no) : '',
         remarks: initialVendor.remarks ?? '',
       });
       return;
@@ -146,6 +181,41 @@ const VendorFormModal = ({
               className="h-10 w-full rounded-lg border border-slate-300 px-3 text-sm outline-none ring-blue-200 focus:ring-2"
             />
           </label>
+        </div>
+
+        <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs text-slate-600">
+              <b>Auto-fill for new receipts</b> from this vendor (when OCR leaves them blank)
+            </span>
+            {initialVendor && (
+              <button type="button" onClick={() => void suggest()} disabled={suggesting}
+                className="text-xs font-medium text-[#1F4E79] hover:underline flex items-center gap-1 disabled:opacity-50">
+                <Wand2 className="w-3.5 h-3.5" />{suggesting ? 'Looking…' : 'Suggest from past receipts'}
+              </button>
+            )}
+          </div>
+          <div className="grid gap-3 md:grid-cols-2">
+            <label className="block">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-[0.15em] text-slate-500">Default Category</span>
+              <input
+                value={form.default_category}
+                onChange={(event) => setForm((prev) => ({ ...prev, default_category: event.target.value }))}
+                placeholder="e.g. Groceries"
+                className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm outline-none ring-blue-200 focus:ring-2"
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-[0.15em] text-slate-500">Default Hostel</span>
+              <input
+                value={form.default_hostel_no}
+                onChange={(event) => setForm((prev) => ({ ...prev, default_hostel_no: event.target.value.replace(/\D/g, '') }))}
+                placeholder="e.g. 4"
+                inputMode="numeric"
+                className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm outline-none ring-blue-200 focus:ring-2"
+              />
+            </label>
+          </div>
         </div>
 
         <label className="block">

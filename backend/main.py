@@ -31,6 +31,15 @@ from routes.templates import router as templates_router
 from routes.backups import router as backups_router
 from routes.license import router as license_router
 from routes.stats import router as stats_router
+from routes.auth import router as auth_router
+from routes.queue import router as queue_router
+from routes.budgets import router as budgets_router
+from routes.watch import router as watch_router
+from routes.search import router as search_router
+from routes.accounting import router as accounting_router
+from routes.review import router as review_router
+from routes.backups import secure_router
+from services import audit_service, auth_service, ocr_queue, watch_service, secure_backup
 
 
 # Track startup readiness
@@ -58,7 +67,13 @@ async def lifespan(app: FastAPI):
         raise
     # Daily automatic backup, in the background so startup isn't delayed.
     threading.Thread(target=_auto_backup, daemon=True).start()
+    audit_service.start_sealer()
+    ocr_queue.start_worker()
+    watch_service.start()
+    secure_backup.start_scheduler()
     yield
+    ocr_queue.stop_worker()
+    watch_service.stop()
 
 
 def _auto_backup():
@@ -70,7 +85,7 @@ def _auto_backup():
 
 app = FastAPI(
     title="AuditArk",
-    version="2.1.2",
+    version="2.2.0",
     description="Offline Financial Data & Reporting Engine",
     lifespan=lifespan,
 )
@@ -98,9 +113,42 @@ async def require_api_token(request: Request, call_next):
             or norm.startswith("/data/receipts.db-")
             or norm == "/data/backups"
             or norm.startswith("/data/backups/")
+            or norm == "/data/keys"
+            or norm.startswith("/data/keys/")
         ):
             return JSONResponse({"detail": "Forbidden"}, status_code=403)
+
+    # Logins + roles (only once at least one user exists; see auth_service).
+    denied = _check_user_access(request)
+    if denied is not None:
+        return denied
     return await call_next(request)
+
+
+_OPEN_PATHS = ("/api/health", "/api/auth/status", "/api/auth/login", "/api/auth/recover")
+
+
+def _check_user_access(request: Request):
+    path = request.url.path
+    if request.method == "OPTIONS" or not path.startswith("/api/") or path in _OPEN_PATHS:
+        # /data and /brand (images, logos) stay behind the API token only:
+        # <img> tags can't send the session header.
+        return None
+    if not auth_service.login_required():
+        audit_service.current_user.set(None)
+        return None
+    token = request.headers.get("x-session") or request.query_params.get("session")
+    session = auth_service.get_session(token)
+    if session is None:
+        return JSONResponse({"detail": "Login required", "code": "login_required"}, status_code=401)
+    if not auth_service.allowed(session.role, request.method, path):
+        return JSONResponse(
+            {"detail": f"Your role ({session.role}) can't do this.", "code": "forbidden"},
+            status_code=403,
+        )
+    audit_service.current_user.set(session.username)
+    request.state.role = session.role
+    return None
 
 
 app.add_middleware(
@@ -110,7 +158,7 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["Content-Disposition"],
+    expose_headers=["Content-Disposition", "X-Exported", "X-Skipped"],
 )
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
 
@@ -126,6 +174,14 @@ app.include_router(templates_router)
 app.include_router(backups_router)
 app.include_router(license_router)
 app.include_router(stats_router)
+app.include_router(auth_router)
+app.include_router(queue_router)
+app.include_router(budgets_router)
+app.include_router(watch_router)
+app.include_router(search_router)
+app.include_router(accounting_router)
+app.include_router(review_router)
+app.include_router(secure_router)
 
 # Serve uploaded receipt images as static files
 # Only mount if DATA_DIR exists (it should, config.py creates it)
@@ -158,7 +214,7 @@ def health_check(request: Request):
     token_valid = hmac.compare_digest(supplied.encode(), API_TOKEN.encode()) if auth_required else True
     return {
         "status": "ok" if db_ok else "error",
-        "version": "2.1.2",
+        "version": "2.2.0",
         "db_ready": db_ok,
         "db_error": db_error,
         "auth_required": auth_required,
