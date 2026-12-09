@@ -22,6 +22,8 @@ export interface Receipt {
   currency?: string | null;
   payment_method?: string | null;
   due_date?: string | null;
+  paid_at?: string | null;
+  reviewed_by?: string | null;
   discount?: number | null;
   po_number?: string | null;
   place_of_supply?: string | null;

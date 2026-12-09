@@ -98,6 +98,11 @@ def _float(v):
 
 def generate_draft_excel(conn: sqlite3.Connection, batch_id: int, rows: list[dict]) -> io.BytesIO:
     """Same workbook as a normal export, for drafts that are not in the database yet."""
+    return build_workbook(conn, draft_receipts(rows, batch_id))
+
+
+def draft_receipts(rows: list[dict], batch_id: int) -> list[dict]:
+    """Drafts from the staging screen shaped like receipt rows, for any exporter."""
     receipts = []
     for i, r in enumerate(rows, 1):
         d = {k: (v if v != "" else None) for k, v in r.items() if not isinstance(v, (dict, list))}
@@ -117,7 +122,7 @@ def generate_draft_excel(conn: sqlite3.Connection, batch_id: int, rows: list[dic
         for k in ("account_no", "ifsc", "remarks", "amount", "tax", "total"):
             d.setdefault(k, None)
         receipts.append(d)
-    return build_workbook(conn, receipts)
+    return receipts
 
 
 def build_workbook(conn: sqlite3.Connection, receipts: list[dict]) -> io.BytesIO:

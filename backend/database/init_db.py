@@ -302,7 +302,7 @@ def _run_migrations(conn):
 
 # Columns added in 2.2. Tables that don't exist yet get them from schema.sql.
 _V22_COLUMNS = {
-    "receipts": {"field_confidence": "TEXT", "ocr_text": "TEXT"},
+    "receipts": {"field_confidence": "TEXT", "ocr_text": "TEXT", "paid_at": "TEXT", "reviewed_by": "TEXT"},
     "staging_receipts": {"field_confidence": "TEXT", "ocr_text": "TEXT", "image_hash": "TEXT"},
     "ocr_jobs": {"draft_id": "INTEGER"},
     "vendors": {"default_category": "TEXT", "default_hostel_no": "INTEGER"},

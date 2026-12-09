@@ -7,7 +7,7 @@ import {
 import { ImageStrip } from '../components/ImageStrip';
 import {
   ChevronLeft, ChevronRight, Save, ZoomIn, ZoomOut, RotateCcw,
-  Clock, Trash2, ImageOff, AlertTriangle, Lock, Unlock, CheckCircle2,
+  Clock, Trash2, ImageOff, AlertTriangle, Lock, Unlock, CheckCircle2, BadgeCheck,
 } from 'lucide-react';
 
 import { API_BASE, withToken } from '../api/client';
@@ -22,6 +22,8 @@ import { describeAuditEvent as describeEvent } from '../utils/auditEvents';
 import { useToast } from '../hooks/useToast';
 import { errorMessage } from '../api/client';
 import QueryErrorBanner from '../components/QueryErrorBanner';
+import { useMarkPaid } from '../hooks/useFinance';
+import { formatDate } from '../utils/formatters';
 
 // ───── Inline Editable Field (click-to-edit, no icon) ─────
 
@@ -229,6 +231,7 @@ export default function ReceiptDetail() {
   const { openConfirm } = useModal();
   const { role } = useCurrentUser();
   const { addToast } = useToast();
+  const markPaid = useMarkPaid();
   const { data: rules } = useValidationRules();
   const threshold = rules?.low_confidence ?? 0.8;
   const { data: history } = useAuditEvents({ entity: 'receipt', entity_id: receiptId, limit: 100 }, !!receiptId && can.audit(role));
@@ -454,6 +457,22 @@ export default function ReceiptDetail() {
           )}
         </div>
         <div className="flex items-center gap-2">
+          {(receipt.due_date || receipt.paid_at) && (
+            receipt.paid_at ? (
+              <button onClick={() => markPaid.mutate({ id: receipt.id, paid: false })} disabled={!can.edit(role)}
+                title="Paid — click to mark unpaid again"
+                className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 disabled:cursor-default">
+                <BadgeCheck size={12} />Paid {formatDate(receipt.paid_at)}
+              </button>
+            ) : can.edit(role) && (
+              <button onClick={() => markPaid.mutate({ id: receipt.id, paid: true }, {
+                onSuccess: () => addToast('Marked paid', 'success'),
+              })} title={`Due ${formatDate(receipt.due_date)} — mark it paid to take it off Payables`}
+                className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50">
+                <BadgeCheck size={12} />Mark paid
+              </button>
+            )
+          )}
           {receipt.status !== 'locked' && receipt.status !== 'reviewed' && can.review(role) && (
             <button onClick={() => setStatusTo('reviewed')}
               className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50">

@@ -64,6 +64,23 @@ def download_excel(
 class DraftExportRequest(BaseModel):
     batch_id: int
     rows: list[dict]
+    template_id: Optional[int] = None
+    group_by: Optional[str] = None
+
+
+@router.post("/drafts/template/{fmt}")
+def export_drafts_template(fmt: str, req: DraftExportRequest):
+    """Drafts through one of your templates (PDF, Excel, CSV, voucher), without saving them.
+
+    Voucher numbers are not advanced: these bills aren't in the books yet.
+    """
+    from services.excel_export import draft_receipts
+    if fmt not in _MEDIA:
+        raise HTTPException(status_code=400, detail=f"Unknown format: {fmt}")
+    if not req.rows:
+        raise HTTPException(status_code=400, detail="No receipts to export")
+    return _template_export(fmt, req.template_id, None, {"batch_id": req.batch_id}, req.group_by,
+                            None, False, receipts_override=draft_receipts(req.rows, req.batch_id))
 
 
 @router.post("/drafts/excel")
@@ -146,6 +163,7 @@ _MEDIA = {
 def _template_export(
     fmt: str, template_id, columns, filters: dict,
     group_by: Optional[str] = None, start_no: Optional[int] = None, commit_numbers: bool = True,
+    receipts_override: Optional[list] = None,
 ):
     import csv
     import io
@@ -158,7 +176,10 @@ def _template_export(
 
     filters = {k: v for k, v in filters.items() if v is not None}
     with get_db() as conn:
-        count, receipts = query_receipts(conn, **filters)
+        if receipts_override is not None:
+            count, receipts = len(receipts_override), receipts_override
+        else:
+            count, receipts = query_receipts(conn, **filters)
         template = get_template(conn, template_id) if template_id is not None else None
         template = template or get_default_template(conn)
         if not template:

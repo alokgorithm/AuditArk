@@ -12,6 +12,7 @@ import BackupPanel from '../components/BackupPanel';
 import LicensePanel from '../components/LicensePanel';
 import UsersPanel from '../components/UsersPanel';
 import { SecureBackupPanel, ValidationRulesPanel, WatchFolderPanel } from '../components/AutomationPanels';
+import MoneyPanel from '../components/MoneyPanel';
 import UpdatesPanel from '../updates/UpdatesPanel';
 
 const PRESET_ICONS: Record<string, typeof Zap> = {
@@ -420,6 +421,8 @@ export default function Settings() {
           )}
         </div>
       </div>
+
+      <MoneyPanel />
 
       <ValidationRulesPanel />
 

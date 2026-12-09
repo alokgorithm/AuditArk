@@ -242,7 +242,10 @@ def _run_push(batch_id: int, receipts: list, file_contents: dict[str, bytes],
             for f in ["amount_paid", "amount_remaining", "shipping_amount", "order_number", "waybill_number", "phone", "email", "customer_name", "billing_address", "shipping_address", "items_count"]:
                 if f in r:
                     receipt_data[f] = r[f]
-            insert_receipt(conn, receipt_data)
+            new_id = insert_receipt(conn, receipt_data)
+            if status == "reviewed":
+                conn.execute("UPDATE receipts SET reviewed_by = ? WHERE id = ?",
+                             (audit_service.current_user.get(), new_id))
             inserted += 1
             if fname:
                 try:

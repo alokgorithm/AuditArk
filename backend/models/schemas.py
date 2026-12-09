@@ -116,6 +116,8 @@ class ReceiptResponse(BaseModel):
     shipping_address: Optional[str] = None
     items_count: Optional[int] = None
     field_confidence: Optional[dict] = None
+    paid_at: Optional[str] = None
+    reviewed_by: Optional[str] = None
     issues: Optional[list[dict]] = None
     created_at: str
     updated_at: str

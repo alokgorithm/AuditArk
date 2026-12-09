@@ -74,9 +74,10 @@ def _month_key(year: int, month: int) -> str:
 
 
 def spent(conn, scope: str, value, year: int, month: int) -> float:
+    from services.finance_service import inr_sql
     extra, params = _scope_sql(scope, value)
     row = conn.execute(
-        "SELECT COALESCE(SUM(total), 0) FROM receipts "
+        f"SELECT COALESCE(SUM({inr_sql(conn)}), 0) FROM receipts "
         "WHERE substr(date, 1, 7) = ? AND typeof(total) IN ('real', 'integer')" + extra,
         [_month_key(year, month), *params],
     ).fetchone()
@@ -117,8 +118,9 @@ def trend(conn, months: int = 12, group: str | None = None, end: date | None = N
 
     col = {"hostel": "hostel_no", "category": "category"}.get(group or "")
     select_group = f", {col} AS grp" if col else ", NULL AS grp"
+    from services.finance_service import inr_sql
     rows = conn.execute(
-        f"""SELECT substr(date, 1, 7) AS ym{select_group}, SUM(total) AS spent, COUNT(*) AS n
+        f"""SELECT substr(date, 1, 7) AS ym{select_group}, SUM({inr_sql(conn)}) AS spent, COUNT(*) AS n
             FROM receipts
             WHERE substr(date, 1, 7) BETWEEN ? AND ? AND typeof(total) IN ('real', 'integer')
             GROUP BY ym, grp""",

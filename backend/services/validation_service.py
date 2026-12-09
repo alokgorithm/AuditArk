@@ -102,6 +102,7 @@ class Context:
     vendor_median: dict = field(default_factory=dict)
     vendor_count: dict = field(default_factory=dict)
     alias_to_vendor: dict = field(default_factory=dict)
+    closed_months: set = field(default_factory=set)
 
     def vendor_key(self, normalized_vendor, raw_vendor=None) -> str:
         if normalized_vendor:
@@ -111,7 +112,9 @@ class Context:
 
 
 def build_context(conn: sqlite3.Connection, today: date | None = None) -> Context:
-    ctx = Context(rules=rules(conn), today=today or date.today())
+    from services.finance_service import settings as finance_settings
+    ctx = Context(rules=rules(conn), today=today or date.today(),
+                  closed_months=set(finance_settings(conn)["closed_months"]))
     totals_by_vendor: dict[str, list[float]] = {}
     for r in conn.execute(
         "SELECT id, normalized_vendor, vendor, invoice_no, date, total FROM receipts"
@@ -212,6 +215,9 @@ def validate(r: dict, ctx: Context) -> list[dict]:
         due = _parse_date(r.get("due_date"))
         if due and due < d:
             out.append(_issue("due_date", "warning", "due_before_date", "Due date is before the invoice date."))
+        if d.strftime("%Y-%m") in ctx.closed_months and r.get("status") != "locked":
+            out.append(_issue("date", "warning", "closed_month",
+                              f"{d.strftime('%B %Y')} is closed — this bill was added after the month close."))
 
     # Unusually large
     vkey = ctx.vendor_key(r.get("normalized_vendor"), r.get("vendor"))

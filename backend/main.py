@@ -39,6 +39,7 @@ from routes.search import router as search_router
 from routes.accounting import router as accounting_router
 from routes.review import router as review_router
 from routes.backups import secure_router
+from routes.finance import router as finance_router
 from services import audit_service, auth_service, ocr_queue, watch_service, secure_backup
 
 
@@ -182,6 +183,7 @@ app.include_router(search_router)
 app.include_router(accounting_router)
 app.include_router(review_router)
 app.include_router(secure_router)
+app.include_router(finance_router)
 
 # Serve uploaded receipt images as static files
 # Only mount if DATA_DIR exists (it should, config.py creates it)

@@ -58,6 +58,8 @@ CREATE TABLE IF NOT EXISTS receipts (
     extra_fields    TEXT,            -- JSON blob for rarely-used fields
     field_confidence TEXT,           -- JSON {field: 0..1} from OCR
     ocr_text        TEXT,            -- raw OCR text, for full-text search
+    paid_at         TEXT,            -- YYYY-MM-DD the bill was paid; NULL = unpaid
+    reviewed_by     TEXT,            -- who marked it reviewed (two-person rule)
     created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );

@@ -359,13 +359,20 @@ def update_receipt_status(conn: sqlite3.Connection, receipt_id: int, status: str
 
     Who may set which status is checked by the route (auth_service.can_set_status).
     """
+    from services import finance_service
+
     before = conn.execute("SELECT status FROM receipts WHERE id = ?", (receipt_id,)).fetchone()
     if not before:
         raise ValueError(f"Receipt {receipt_id} not found")
+    # Month close and the two-person rule (raises PermissionError).
+    finance_service.check_status_change(conn, receipt_id, status)
     conn.execute(
         "UPDATE receipts SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
         (status, receipt_id),
     )
+    if status == "reviewed" and before["status"] != "reviewed":
+        conn.execute("UPDATE receipts SET reviewed_by = ? WHERE id = ?",
+                     (audit_service.current_user.get(), receipt_id))
     if before["status"] != status:
         action = {"locked": "lock", "reviewed": "review"}.get(status, "status")
         if before["status"] == "locked":

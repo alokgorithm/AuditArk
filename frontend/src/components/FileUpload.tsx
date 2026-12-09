@@ -5,6 +5,7 @@ import ThumbnailStrip from './ThumbnailStrip';
 import ReceiptPreviewEditor from './ReceiptPreviewEditor';
 import PushBatchButton, { type ReceiptData } from './PushBatchButton';
 import ExportButton from './ExportButton';
+import DraftTemplateExport from './DraftTemplateExport';
 import DeleteButton from './DeleteButton';
 import StatusBadge from './StatusBadge';
 import { useSelection } from '../hooks/useSelection';
@@ -678,6 +679,11 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
                   <Trash2 size={16} /> Discard drafts
                 </button>
                 <ExportButton
+                  batchId={batchId}
+                  files={files}
+                  receiptDataMap={receiptDataMap}
+                />
+                <DraftTemplateExport
                   batchId={batchId}
                   files={files}
                   receiptDataMap={receiptDataMap}

@@ -105,7 +105,10 @@ def patch_status(receipt_id: int, body: StatusUpdate, request: Request):
                 status_code=403,
                 detail=f"Your role ({role}) can't change a {row['status'] or 'new'} receipt to {body.status}.",
             )
-        return update_receipt_status(conn, receipt_id, body.status)
+        try:
+            return update_receipt_status(conn, receipt_id, body.status)
+        except PermissionError as e:
+            raise HTTPException(status_code=403, detail=str(e))
 
 
 class BulkStatusUpdate(BaseModel):
@@ -126,7 +129,11 @@ def bulk_status(body: BulkStatusUpdate, request: Request):
             if not row or not auth_service.can_set_status(role, row["status"], body.status):
                 skipped.append(rid)
                 continue
-            update_receipt_status(conn, rid, body.status)
+            try:
+                update_receipt_status(conn, rid, body.status)
+            except PermissionError:
+                skipped.append(rid)
+                continue
             changed += 1
     return {"changed": changed, "skipped": skipped}
 
