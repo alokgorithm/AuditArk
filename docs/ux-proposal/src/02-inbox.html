@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="app.css">
+<style>
+.drop { margin: 14px 24px 0; border: 2px dashed #9cc3e6; background: #f2f7fb; border-radius: 12px; padding: 14px 18px; display: flex; align-items: center; gap: 16px; }
+.drop .ico { font-size: 26px; color: #1F4E79; }
+.drop b { color: #1F4E79; }
+.chips { display: flex; gap: 8px; padding: 12px 24px; align-items: center; font-size: 12px; }
+.chip { border: 1px solid #cbd5e1; border-radius: 99px; padding: 4px 10px; color: #475569; }
+.chip.on { background: #1F4E79; color: #fff; border-color: #1F4E79; }
+.list { flex: 1; overflow: hidden; }
+.mini { width: 40px; height: 50px; border-radius: 6px; border: 1px solid #e2e8f0; background: linear-gradient(#fff 0 20%, #e2e8f0 20% 23%, #fff 23% 40%, #e2e8f0 40% 43%, #fff 43%); }
+.cf { font-size: 10px; font-weight: 700; border-radius: 4px; padding: 1px 5px; margin-left: 4px; }
+.lo { background: #fee2e2; color: #b91c1c; } .md { background: #fef3c7; color: #92400e; }
+.iss { font-size: 11.5px; } .iss.e { color: #b91c1c; } .iss.w { color: #92400e; }
+.wfoot { border-top: 1px solid #e2e8f0; padding: 10px 24px; display: flex; align-items: center; gap: 10px; background: #f8fafc; font-size: 12px; }
+.prog { flex: 1; display: flex; height: 10px; border-radius: 99px; overflow: hidden; gap: 2px; }
+</style></head>
+<body data-on="inbox">
+<div class="app"><aside class="side"></aside>
+<main class="main" style="position:relative"><div class="panel">
+  <div class="head">
+    <div><h1>Inbox</h1><div class="sub">Everything waiting for you, most urgent first. Reading happens in the background.</div></div>
+    <div style="display:flex;gap:8px"><span class="btn">⏸ Pause reading</span><span class="btn">📁 Watch folder: Scans\Inbox ✓</span></div>
+  </div>
+  <div class="drop"><span class="ico">⇪</span><div style="flex:1"><b>Drop bills here</b> — photos, PDFs, ZIPs or CSV. They go into
+    <select style="font:inherit;border:1px solid #cbd5e1;border-radius:6px;padding:2px 6px;margin:0 4px"><option>Dec 2026 · Hostel 4</option></select>
+    and are read in the background.</div><span class="btn pri">Choose files</span></div>
+  <div class="tabs" style="margin-top:12px">
+    <div class="tab">Reading <span class="n">3</span></div>
+    <div class="tab on">Needs review <span class="n">12</span></div>
+    <div class="tab">Done today <span class="n">27</span></div>
+  </div>
+  <div class="chips"><span class="chip on">All 12</span><span class="chip">⛔ Errors 3</span><span class="chip">⚠ Unsure OCR 5</span><span class="chip">Duplicates 1</span>
+    <span style="margin-left:auto" class="muted">₹ 48,320 + $ 1,332.69 waiting for approval</span>
+    <span class="btn ok sm">✓ Approve 4 clean bills</span></div>
+  <div class="list"><table>
+    <tr><th style="width:56px"></th><th>Vendor</th><th>Bill</th><th>Date</th><th style="text-align:right">Total</th><th>What needs a look</th><th></th></tr>
+    <tr><td><div class="mini"></div></td><td><b>PARKASH BROTHERS</b><div class="muted" style="font-size:11px">Dec 2026 · Hostel 4</div></td><td>PB-B-11841</td><td>10-02-2026</td>
+      <td class="num" style="text-align:right"><b>₹ 2,544.00</b></td><td class="iss e">⛔ Same bill as #22 (vendor + bill no. + total)</td><td><span class="btn sm pri">Verify →</span></td></tr>
+    <tr><td><div class="mini"></div></td><td><b>COMPANY NAME</b><div class="muted" style="font-size:11px">Watch folder · 08 Dec</div></td><td>76543</td><td>08-08-2024</td>
+      <td class="num" style="text-align:right"><b>$ 20.27</b> <span class="pill p-sky">USD</span></td><td class="iss w">⚠ Total, Tax unsure <span class="cf lo">50%</span></td><td><span class="btn sm pri">Verify →</span></td></tr>
+    <tr><td><div class="mini"></div></td><td><b>ICH ING</b><div class="muted" style="font-size:11px">Watch folder · 08 Dec</div></td><td>2059</td><td>29-12-2023</td>
+      <td class="num" style="text-align:right"><b>$ 1,312.42</b> <span class="pill p-sky">USD</span></td><td class="iss w">⚠ Vendor unsure <span class="cf md">62%</span></td><td><span class="btn sm pri">Verify →</span></td></tr>
+    <tr><td><div class="mini"></div></td><td><b>Surabhi Hardwares</b><div class="muted" style="font-size:11px">Dec 2026 · Hostel 4</div></td><td>—</td><td>21-12-2020</td>
+      <td class="num" style="text-align:right"><b>₹ 3,500.00</b></td><td class="iss w">⚠ Bill number missing · Old date (6 years)</td><td><span class="btn sm pri">Verify →</span></td></tr>
+    <tr><td><div class="mini"></div></td><td><b>Sharma Milk Agency</b><div class="muted" style="font-size:11px">Dec 2026 · Hostel 4</div></td><td>SMA/2291</td><td>05-12-2026</td>
+      <td class="num" style="text-align:right"><b>₹ 8,250.00</b></td><td class="iss" style="color:#047857">✓ Looks right</td><td><span class="btn sm">Verify</span></td></tr>
+    <tr><td><div class="mini"></div></td><td><b>Gupta Electricals</b><div class="muted" style="font-size:11px">Dec 2026 · Hostel 2</div></td><td>GE-1044</td><td>06-12-2026</td>
+      <td class="num" style="text-align:right"><b>₹ 1,600.00</b></td><td class="iss" style="color:#047857">✓ Looks right</td><td><span class="btn sm">Verify</span></td></tr>
+  </table></div>
+  <div class="wfoot">This week
+    <div class="prog"><i style="flex:27;background:#059669"></i><i style="flex:12;background:#f59e0b"></i><i style="flex:3;background:#257de0"></i><i style="flex:44;background:#7c3aed"></i></div>
+    <span class="pill p-green">27 approved</span><span class="pill p-amber">12 need review</span><span class="pill p-blue">3 reading</span><span class="pill p-purple">44 locked</span>
+  </div>
+</div>
+<div class="dot" style="left:26px;top:118px">1</div>
+<div class="dot" style="left:30px;top:196px">2</div>
+<div class="dot" style="left:780px;top:240px">3</div>
+<div class="dot" style="left:704px;top:392px">4</div>
+<div class="notes" style="left:40px;right:40px;top:730px;grid-template-columns:repeat(4,1fr)"><div class="note"><span class="nk">1</span><b>Upload lives here</b>, not hidden inside a batch. Pick the batch in the drop zone; files show up in “Reading” at once.</div><div class="note"><span class="nk">2</span><b>Replaces 3 menu items</b>: OCR Queue, Review and Stage &amp; Review become tabs of one page.</div><div class="note"><span class="nk">3</span><b>Money, not just counts</b>: how much is waiting, in each currency. Bulk-approve only bills with no warnings.</div><div class="note"><span class="nk">4</span><b>Currency shown per bill</b>: $ bills never look like ₹.</div></div>
+</main></div>
+<script src="side.js"></script>
+</body></html>

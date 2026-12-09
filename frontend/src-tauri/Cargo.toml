@@ -1,8 +1,8 @@
 [package]
 name = "app"
-version = "2.1.0"
-description = "A Tauri App"
-authors = ["you"]
+version = "2.3.0"
+description = "AuditArk - Offline Financial Ledger System"
+authors = ["AuditArk"]
 license = ""
 repository = ""
 edition = "2021"
@@ -26,3 +26,9 @@ tauri-plugin-log = "2"
 tauri-plugin-shell = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
+getrandom = "0.2"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }

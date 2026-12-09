@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="app.css">
+<style>
+body { background: #fff; padding: 26px 34px; }
+h1 { font-size: 24px; } .lead { color: #64748b; margin: 4px 0 18px; font-size: 13px; }
+.row { position: relative; border-radius: 16px; padding: 16px 18px 18px; margin-bottom: 18px; }
+.now { background: #fff5f5; border: 1.5px dashed #fca5a5; }
+.new { background: #f2f7fb; border: 1.5px solid #9cc3e6; }
+.lbl { font-size: 11px; font-weight: 800; letter-spacing: .1em; margin-bottom: 12px; }
+.now .lbl { color: #b91c1c; } .new .lbl { color: #1F4E79; }
+.flow { display: flex; align-items: stretch; gap: 0; }
+.step { flex: 1; background: #fff; border: 1.5px solid #cbd5e1; border-radius: 12px; padding: 10px 12px; min-height: 92px; }
+.step h3 { font-size: 13.5px; color: #0f172a; display: flex; align-items: center; gap: 7px; }
+.step p { font-size: 11.5px; color: #475569; margin-top: 5px; line-height: 1.4; }
+.step .n { width: 22px; height: 22px; border-radius: 99px; display: grid; place-items: center; font-size: 11px; font-weight: 800; color: #fff; background: #1F4E79; flex-shrink: 0; }
+.arrow { width: 34px; display: grid; place-items: center; color: #64748b; font-size: 20px; flex-shrink: 0; }
+.bad { border-color: #fca5a5; } .bad .n { background: #dc2626; }
+.split { display: grid; grid-template-rows: 1fr 1fr; gap: 8px; flex: 1; }
+.x { color: #b91c1c; font-weight: 700; }
+.legend { display: flex; gap: 18px; font-size: 11.5px; color: #475569; margin-top: 10px; }
+.st { display: flex; gap: 6px; align-items: center; margin-top: 12px; font-size: 11.5px; }
+.st .pill { font-size: 11px; }
+.st .a { color: #94a3b8; }
+.side-note { font-size: 11.5px; color: #334155; background: #fff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 8px 10px; margin-top: 10px; line-height: 1.45; }
+.mn { font-size: 12.5px; color: #475569; line-height: 1.7; }
+.groups { display: grid; grid-template-columns: repeat(5,1fr); gap: 8px; }
+.groups div { background: #f2f7fb; border-radius: 10px; padding: 8px 10px; font-size: 12.5px; line-height: 1.6; color: #1e293b; }
+.groups b { display: block; font-size: 10px; letter-spacing: .12em; color: #1F4E79; }
+</style></head>
+<body>
+<h1>AuditArk workflow — today vs proposed</h1>
+<div class="lead">One path from paper to Tally. Every “Open” leads to the same Verify screen.</div>
+
+<div class="row now">
+  <div class="lbl">TODAY — TWO PIPELINES, TWO EDITORS</div>
+  <div class="flow">
+    <div class="step"><h3><span class="n">1</span>Batches</h3><p>Create a batch, then pick <b>Queue files</b> <i>or</i> <b>Stage &amp; Review</b>.</p></div>
+    <div class="arrow">→</div>
+    <div class="split">
+      <div class="step bad" style="min-height:0"><h3><span class="n">A</span>Stage &amp; Review</h3><p>OCR while you wait · drafts · <b>Push</b>. <span class="x">Editor #1</span></p></div>
+      <div class="step bad" style="min-height:0"><h3><span class="n">B</span>OCR Queue</h3><p>Background OCR → saved straight to Receipts. <span class="x">Not visible in the batch</span></p></div>
+    </div>
+    <div class="arrow">→</div>
+    <div class="step bad"><h3><span class="n">2</span>Review / Receipts</h3><p>“Open” goes to the Receipt page. <span class="x">Editor #2</span> with different fields and buttons.</p></div>
+    <div class="arrow">→</div>
+    <div class="step"><h3><span class="n">3</span>Reports · Exports · Templates</h3><p>3 separate menu items. Dashboard sums ₹ + $ + € together.</p></div>
+  </div>
+  <div class="legend"><span>13 menu items, no grouping</span><span>·</span><span>Queued files invisible on the batch</span><span>·</span><span>Same job, two screens</span></div>
+</div>
+
+<div class="row new">
+  <div class="lbl">PROPOSED — CAPTURE → VERIFY → APPROVE → REPORT</div>
+  <div class="flow">
+    <div class="step"><h3><span class="n">1</span>Capture</h3><p>Drop files on <b>Inbox</b> or a batch, scanner <b>watch folder</b>, or ZIP. Always background OCR — keep working.</p></div>
+    <div class="arrow">→</div>
+    <div class="step"><h3><span class="n">2</span>Inbox</h3><p>One place, three tabs:<br><b>Reading</b> · <b>Needs review</b> · <b>Done today</b>.<br>Problems &amp; unsure OCR first.</p></div>
+    <div class="arrow">→</div>
+    <div class="step" style="border-color:#1F4E79;border-width:2px"><h3><span class="n">3</span>Verify (one editor)</h3><p>Image + fields side by side, unsure fields highlighted, issues on top. <b>Enter</b> = approve &amp; next.</p></div>
+    <div class="arrow">→</div>
+    <div class="step"><h3><span class="n">4</span>Approve &amp; close</h3><p>Reviewer approves; auditor locks. <b>Close month</b> locks the whole period.</p></div>
+    <div class="arrow">→</div>
+    <div class="step"><h3><span class="n">5</span>Report &amp; export</h3><p>Dashboard per currency, GST input credit, payables due. Tally XML / GST register / templates.</p></div>
+  </div>
+  <div class="st">Receipt status:
+    <span class="pill p-blue">Reading</span><span class="a">→</span>
+    <span class="pill p-amber">Needs review</span><span class="a">→</span>
+    <span class="pill p-green">Approved</span><span class="a">→</span>
+    <span class="pill p-purple">Locked</span>
+    <span style="margin-left:16px" class="muted">Batch page shows the same four counts as a progress bar.</span>
+  </div>
+  <div class="side-note">
+    <b>What goes away:</b> the separate Stage &amp; Review screen and Push step (a read receipt <i>is</i> the draft) · OCR Queue and Review as separate menu items (they become Inbox tabs) · Templates as its own item (a tab inside Exports) · History moves under Settings for auditors.
+  </div>
+</div>
+<div class="row" style="background:#fff;border:1.5px solid #e2e8f0;display:grid;grid-template-columns:1fr 60px 2fr;align-items:center">
+  <div><div class="lbl" style="color:#b91c1c">MENU TODAY — 13 ITEMS, FLAT</div>
+    <div class="mn">Dashboard · Review · OCR Queue · Search · Receipts · Batches · Vendors · Budgets · Reports · Templates · Exports · History · Settings</div></div>
+  <div class="arrow" style="font-size:28px">→</div>
+  <div><div class="lbl" style="color:#1F4E79">PROPOSED — 8 ITEMS IN 4 GROUPS, IN THE ORDER OF THE WORK</div>
+    <div class="groups">
+      <div><b>WORK</b>Inbox <span class="pill p-amber">12</span><br>Batches</div>
+      <div><b>LEDGER</b>Receipts<br>Vendors</div>
+      <div><b>INSIGHT</b>Dashboard<br>Budgets · Reports</div>
+      <div><b>OUTPUT</b>Exports &amp; Templates</div>
+      <div style="background:#f1f5f9"><b>BOTTOM</b>Settings (tabs)<br>History → auditors</div>
+    </div>
+    <div class="muted" style="font-size:11.5px;margin-top:6px">Search moves to the top of the sidebar (always visible, Ctrl K).</div></div>
+</div>
+</body></html>

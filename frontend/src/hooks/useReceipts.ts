@@ -55,6 +55,8 @@ export const useUpdateReceipt = () => {
     onSuccess: (_: unknown, variables: { id: number; updates: Partial<Receipt> }) => {
       queryClient.invalidateQueries({ queryKey: ['receipt', variables.id] });
       queryClient.invalidateQueries({ queryKey: ['receipt-edits', variables.id] });
+      queryClient.invalidateQueries({ queryKey: ['audit'] });
+      queryClient.invalidateQueries({ queryKey: ['review-queue'] });
       queryClient.invalidateQueries({ queryKey: ['receipts'] });
     },
   });
@@ -70,6 +72,8 @@ export const useUpdateStatus = () => {
     onSuccess: (_: unknown, variables: { id: number; status: string }) => {
       queryClient.invalidateQueries({ queryKey: ['receipt', variables.id] });
       queryClient.invalidateQueries({ queryKey: ['receipts'] });
+      queryClient.invalidateQueries({ queryKey: ['review-queue'] });
+      queryClient.invalidateQueries({ queryKey: ['audit'] });
     },
   });
 };

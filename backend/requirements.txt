@@ -1,0 +1,21 @@
+fastapi>=0.110.0
+uvicorn>=0.29.0
+python-multipart>=0.0.9
+pydantic>=2.0.0
+openpyxl>=3.1.0
+reportlab>=4.0.0
+rapidfuzz>=3.0.0
+# OCR dependencies (Baseline DocTR + PyTorch CPU)
+--extra-index-url https://download.pytorch.org/whl/cpu
+python-doctr>=1.0.0
+torch>=2.6.0
+torchvision>=0.21.0
+scipy>=1.14.0
+opencv-python
+Pillow
+# PDF invoices (Apache-2.0/BSD-3; do not swap for PyMuPDF, which is AGPL)
+pypdfium2>=4.30,<5
+numpy
+# License keys (Ed25519) and the trial watermark on PDFs — Apache-2.0/BSD, BSD-3
+cryptography>=42
+pypdf>=4.2,<6

@@ -2,13 +2,15 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../api/client';
 import type { Batch } from '../types';
 
-export const useBatches = () => {
+/** `live` re-reads every few seconds, so draft counts follow the background OCR. */
+export const useBatches = (live = false) => {
   return useQuery({
     queryKey: ['batches'],
     queryFn: async () => {
       const { data } = await apiClient.get<Batch[]>('/api/batches');
       return data;
     },
+    refetchInterval: live ? 5000 : false,
   });
 };
 

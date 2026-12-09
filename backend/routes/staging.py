@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from config import DATA_DIR
 from database.connection import get_db
+from services.upload_service import MAX_UPLOAD_IMAGE_BYTES, read_upload_limited, safe_filename
 
 router = APIRouter(prefix="/api/staging", tags=["staging"])
 
@@ -41,11 +42,28 @@ def _check_columns_once():
 # SAVE DRAFTS — multipart: images + metadata JSON
 # =====================================================
 
+def _json_dict_or_none(value) -> str | None:
+    if isinstance(value, dict) and value:
+        return json.dumps(value, sort_keys=True)
+    if isinstance(value, str) and value.strip().startswith("{"):
+        return value
+    return None
+
+
+def _parse_dict(value) -> dict:
+    try:
+        parsed = json.loads(value) if value else {}
+        return parsed if isinstance(parsed, dict) else {}
+    except (ValueError, TypeError):
+        return {}
+
+
 @router.post("/{batch_id}/save")
 async def save_drafts(
     batch_id: int,
     metadata: str = Form(...),
     files: list[UploadFile] = File(default=[]),
+    adopted_ids: str = Form("[]"),
 ):
     """Save/upsert draft receipts for a batch.
 
@@ -55,6 +73,10 @@ async def save_drafts(
 
     `files` are the images, matched by filename to the metadata entries.
     Images are saved to DATA_DIR/staging/{batch_id}/.
+
+    Drafts the background queue added (status 'new') survive a save unless the
+    screen already holds them, listed in `adopted_ids`; otherwise a save made
+    while the queue is still reading would drop its newest results.
     """
     _check_columns_once()
 
@@ -74,28 +96,47 @@ async def save_drafts(
     batch_dir = STAGING_DIR / str(batch_id)
     batch_dir.mkdir(parents=True, exist_ok=True)
 
+    try:
+        adopted = [int(i) for i in json.loads(adopted_ids or "[]")]
+    except (ValueError, TypeError):
+        adopted = []
+
     saved = 0
     with get_db() as conn:
-        # Clear existing drafts for this batch, then re-insert
-        conn.execute("DELETE FROM staging_receipts WHERE batch_id = ?", (batch_id,))
+        hashes = {r["image_path"]: r["image_hash"] for r in conn.execute(
+            "SELECT image_path, image_hash FROM staging_receipts WHERE batch_id = ? AND image_hash IS NOT NULL",
+            (batch_id,))}
+        # Replace this screen's drafts; keep queue results it hasn't loaded yet.
+        marks = ",".join("?" * len(adopted)) or "NULL"
+        conn.execute(
+            f"DELETE FROM staging_receipts WHERE batch_id = ? AND (status != 'new' OR id IN ({marks}))",
+            [batch_id, *adopted])
 
         for entry in entries:
             filename = entry.get("filename", "")
+            try:
+                disk_name = safe_filename(filename) if filename else ""
+            except ValueError:
+                raise HTTPException(status_code=400, detail=f"Invalid filename: {filename!r}")
 
             # Save image if provided
             image_path = ""
             if filename and filename in file_map:
                 upload = file_map[filename]
-                dest = batch_dir / filename
-                with open(dest, "wb") as out:
-                    shutil.copyfileobj(upload.file, out)
-                    upload.file.seek(0)  # reset for potential re-use
-                image_path = f"staging/{batch_id}/{filename}"
+                dest = batch_dir / disk_name
+                data = await read_upload_limited(upload, MAX_UPLOAD_IMAGE_BYTES, filename)
+                if len(data) > 0:
+                    dest.write_bytes(data)
+                    await upload.seek(0)  # reset for potential re-use
+                elif not dest.exists():
+                    dest.write_bytes(data)
+                if dest.exists():
+                    image_path = f"staging/{batch_id}/{disk_name}"
             elif filename:
                 # Check if image already exists from previous save
-                existing = batch_dir / filename
+                existing = batch_dir / disk_name
                 if existing.exists():
-                    image_path = f"staging/{batch_id}/{filename}"
+                    image_path = f"staging/{batch_id}/{disk_name}"
 
             # Parse numeric fields safely
             def safe_float(val):
@@ -126,9 +167,10 @@ async def save_drafts(
                    (batch_id, vendor, date, invoice_no, amount, tax, total,
                     hostel_no, account_no, ifsc, remarks, status, image_path,
                     gstin, pan, currency, payment_method, due_date, discount,
-                    po_number, place_of_supply, extra_fields, confidence)
+                    po_number, place_of_supply, extra_fields, confidence,
+                    field_confidence, ocr_text, image_hash)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?,
-                           ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                           ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     batch_id,
                     entry.get("vendor", ""),
@@ -152,6 +194,9 @@ async def save_drafts(
                     entry.get("place_of_supply") or None,
                     extra_fields_json,
                     safe_float(entry.get("confidence")),
+                    _json_dict_or_none(entry.get("field_confidence")),
+                    entry.get("ocr_text") or None,
+                    hashes.get(image_path),
                 ),
             )
             saved += 1
@@ -173,7 +218,8 @@ def load_drafts(batch_id: int):
             """SELECT id, vendor, date, invoice_no, amount, tax, total,
                       hostel_no, account_no, ifsc, remarks, status, image_path,
                       gstin, pan, currency, payment_method, due_date, discount,
-                      po_number, place_of_supply, extra_fields, confidence
+                      po_number, place_of_supply, extra_fields, confidence,
+                      field_confidence, ocr_text
                FROM staging_receipts
                WHERE batch_id = ?
                ORDER BY id""",
@@ -229,6 +275,8 @@ def load_drafts(batch_id: int):
             "po_number": row["po_number"] or "",
             "place_of_supply": row["place_of_supply"] or "",
             "confidence": row["confidence"] if row["confidence"] is not None else None,
+            "field_confidence": _parse_dict(row["field_confidence"]),
+            "ocr_text": row["ocr_text"] or "",
         }
 
         # Add the 11 extra fields

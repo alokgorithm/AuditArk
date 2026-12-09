@@ -1,5 +1,8 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronRight, FileText, Hash, ImageOff, ZoomIn, ZoomOut, RotateCcw, Loader2, Save } from 'lucide-react';
+import { ConfidenceTag } from './IssueBadges';
+import { confidenceClass } from '../utils/confidence';
+import { useValidationRules } from '../hooks/useReview';
+import { FileText, Hash, ImageOff, ZoomIn, ZoomOut, RotateCcw, Loader2, Save } from 'lucide-react';
 import type { ReceiptFile } from '../hooks/useFileUpload';
 import type { ReceiptData } from './PushBatchButton';
 import { useCreateVendor, useVendors } from '../hooks/useVendors';
@@ -125,6 +128,8 @@ const getInitialReceiptData = (file?: ReceiptFile): ReceiptData => ({
 });
 
 const ReceiptPreviewEditor = ({ files, activeIndex, setActiveIndex, receiptDataMap, ocrScanningById, onDraftChange, onApproveReceipt }: ReceiptPreviewEditorProps) => {
+  const { data: validationRules } = useValidationRules();
+  const confThreshold = validationRules?.low_confidence ?? 0.8;
   const activeFile = files[activeIndex];
   const { data: vendors = [] } = useVendors();
   const createVendor = useCreateVendor();
@@ -294,15 +299,47 @@ const ReceiptPreviewEditor = ({ files, activeIndex, setActiveIndex, receiptDataM
     setActiveIndex(nextIndex);
   };
 
+  // The one "done with this bill" action, same as on a saved receipt.
+  const approveAndNext = () => {
+    if (!activeFile) return;
+    onDraftChange(activeFile.id, receiptData);
+    onApproveReceipt?.(activeFile.id);
+    if (activeIndex < files.length - 1) {
+      goToIndex(activeIndex + 1);
+      addToast('Approved — next draft', 'success', 1500);
+    } else {
+      addToast('Approved. That was the last draft — push the approved ones when ready.', 'success', 2500);
+    }
+  };
+  const approveRef = useRef(approveAndNext);
+  useEffect(() => { approveRef.current = approveAndNext; });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); approveRef.current(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+
   // Direct update — no cascading effects
   const updateField = (field: keyof ReceiptData, value: string) => {
     if (!activeFile) return;
     const current = receiptDataMap[activeFile.id] ?? getInitialReceiptData(activeFile);
+    // A field a person has typed into is checked, so it's no longer "unsure".
+    let fieldConfidence = current.field_confidence;
+    if (fieldConfidence && field in fieldConfidence) {
+      fieldConfidence = { ...fieldConfidence };
+      delete fieldConfidence[field];
+    }
     onDraftChange(activeFile.id, {
       ...current,
       [field]: value,
+      field_confidence: fieldConfidence,
     });
   };
+
+  const confFor = (field: keyof ReceiptData) => receiptData.field_confidence?.[field];
 
   const matchingVendor = useMemo(() => {
     const normalized = receiptData.vendor.trim().toUpperCase();
@@ -358,16 +395,20 @@ const ReceiptPreviewEditor = ({ files, activeIndex, setActiveIndex, receiptDataM
               onMouseLeave={handlePanEnd}
               style={{ cursor: zoom > 1 ? 'grab' : 'default' }}
             >
-              <img
-                src={activeFile.preview}
-                alt={activeFile.file.name}
-                className="max-h-[calc(100vh-18rem)] w-full object-contain select-none shadow-2xl"
-                draggable={false}
-                style={{
-                  transform: `scale(${zoom}) translate(${pan.x / zoom}px, ${pan.y / zoom}px)`,
-                  transition: isPanningRef.current ? 'none' : 'transform 0.2s ease',
-                }}
-              />
+              {activeFile.preview ? (
+                <img
+                  src={activeFile.preview}
+                  alt={activeFile.file.name}
+                  className="max-h-[calc(100vh-18rem)] w-full object-contain select-none shadow-2xl"
+                  draggable={false}
+                  style={{
+                    transform: `scale(${zoom}) translate(${pan.x / zoom}px, ${pan.y / zoom}px)`,
+                    transition: isPanningRef.current ? 'none' : 'transform 0.2s ease',
+                  }}
+                />
+              ) : (
+                <p className="text-sm font-medium text-slate-400">{activeFile.file.name}</p>
+              )}
 
               {/* OCR scanning overlay */}
               {ocrScanningById?.[activeFile.id] && (
@@ -458,11 +499,12 @@ const ReceiptPreviewEditor = ({ files, activeIndex, setActiveIndex, receiptDataM
                       <label
                         key={field}
                         className={`flex flex-col gap-1 rounded-xl border p-2.5 transition-colors ${
-                          receiptData[field] ? 'border-slate-200 bg-white' : 'border-slate-200 bg-slate-50/70'
+                          confidenceClass(confFor(field), confThreshold) || (receiptData[field] ? 'border-slate-200 bg-white' : 'border-slate-200 bg-slate-50/70')
                         }`}
                       >
                         <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
                           {FIELD_LABELS[field]}
+                          <ConfidenceTag conf={confFor(field)} threshold={confThreshold} />
                         </span>
                         <input
                           type="text"
@@ -515,15 +557,16 @@ const ReceiptPreviewEditor = ({ files, activeIndex, setActiveIndex, receiptDataM
                     <label
                       key={field}
                       className={`flex flex-col gap-1 rounded-xl border p-2.5 transition-colors ${
-                        receiptData[field] ? 'border-slate-200 bg-white' : 'border-slate-200 bg-slate-50/70'
+                        confidenceClass(confFor(field), confThreshold) || (receiptData[field] ? 'border-slate-200 bg-white' : 'border-slate-200 bg-slate-50/70')
                       }`}
                     >
                       <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
                         {FIELD_LABELS[field]}
+                        <ConfidenceTag conf={confFor(field)} threshold={confThreshold} />
                       </span>
                       {isRemarks ? (
                         <textarea
-                          value={receiptData[field] ?? ''}
+                          value={(receiptData[field] as string | number | null | undefined) ?? ''}
                           onChange={(event) => updateField(field, event.target.value)}
                           placeholder={FIELD_PLACEHOLDERS[field]}
                           rows={2}
@@ -533,7 +576,7 @@ const ReceiptPreviewEditor = ({ files, activeIndex, setActiveIndex, receiptDataM
                         <input
                           type={isDate ? 'date' : 'text'}
                           inputMode={isNumber ? 'decimal' : 'text'}
-                          value={receiptData[field] ?? ''}
+                          value={(receiptData[field] as string | number | null | undefined) ?? ''}
                           onChange={(event) => updateField(field, event.target.value)}
                           placeholder={FIELD_PLACEHOLDERS[field]}
                           className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-sm text-slate-800 outline-none transition-colors placeholder:text-slate-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
@@ -559,20 +602,12 @@ const ReceiptPreviewEditor = ({ files, activeIndex, setActiveIndex, receiptDataM
                 
                 <button
                   type="button"
-                  onClick={() => {
-                    onDraftChange(activeFile.id, receiptData);
-                    onApproveReceipt?.(activeFile.id);
-                    
-                    if (activeIndex < files.length - 1) {
-                      goToIndex(activeIndex + 1);
-                      addToast('Saved, approved, moved to next.', 'success', 1500);
-                    } else {
-                      addToast('Saved and approved. You reached the end.', 'success', 1500);
-                    }
-                  }}
-                  className="flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white shadow-sm transition-all hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-300"
+                  onClick={approveAndNext}
+                  title="Approve this draft and open the next one (Ctrl+Enter)"
+                  className="flex items-center gap-2 rounded-lg bg-emerald-600 px-5 py-2 text-sm font-semibold text-white shadow-sm transition-all hover:bg-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-300"
                 >
-                  Save &amp; Next <ChevronRight size={16} className="-mr-1" />
+                  Approve &amp; next
+                  <kbd className="rounded bg-emerald-800/60 px-1.5 text-[10px] font-medium">Ctrl ↵</kbd>
                 </button>
               </div>
             </div>

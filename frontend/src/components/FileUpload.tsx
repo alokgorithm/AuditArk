@@ -1,16 +1,17 @@
 import { useRef, useState, useCallback, useEffect } from 'react';
-import { Upload, Image as ImageIcon, Save, Plus, ChevronLeft, ChevronRight } from 'lucide-react';
-import { useFileUpload, type ReceiptFile } from '../hooks/useFileUpload';
+import { Upload, Image as ImageIcon, Save, Plus, ChevronLeft, ChevronRight, Trash2 } from 'lucide-react';
+import { useFileUpload, isPdfFile, pdfToRenderedImage, type ReceiptFile } from '../hooks/useFileUpload';
 import ThumbnailStrip from './ThumbnailStrip';
 import ReceiptPreviewEditor from './ReceiptPreviewEditor';
 import PushBatchButton, { type ReceiptData } from './PushBatchButton';
 import ExportButton from './ExportButton';
+import DraftTemplateExport from './DraftTemplateExport';
 import DeleteButton from './DeleteButton';
 import StatusBadge from './StatusBadge';
 import { useSelection } from '../hooks/useSelection';
 import { useModal } from './modal/useModal';
 import { useToast } from '../hooks/useToast';
-import { apiClient, API_BASE } from '../api/client';
+import { apiClient, API_BASE, withToken } from '../api/client';
 
 const makeDraftData = (fileName: string): ReceiptData => ({
   vendor: fileName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '),
@@ -45,7 +46,79 @@ const makeDraftData = (fileName: string): ReceiptData => ({
   items_count: '',
 });
 
-const OCR_CONCURRENCY = 3;
+// A draft row from /api/staging/{batch}/drafts.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type SavedDraft = Record<string, any> & { id: number; status?: string; image_path?: string; image_url?: string; file_size?: number };
+
+/** Turns a saved draft into the screen's file + form data, without downloading the image. */
+const restoreDraft = (draft: SavedDraft): { file: ReceiptFile; data: ReceiptData; uploadedKey: string | null } => {
+  const id = `draft_${draft.id}`;
+  const filename = draft.image_path?.split('/').pop() || `receipt_${draft.id}.jpg`;
+
+  // Create a lightweight File stub without downloading the image blob.
+  // The real file size comes from the backend so the UI can display it.
+  const file = new File([], filename, { type: 'image/jpeg' });
+  const actualSize = draft.file_size || 0;
+  if (actualSize > 0) {
+    Object.defineProperty(file, 'size', { value: actualSize, writable: false });
+  }
+
+  // Use the direct static-served URL for the preview (no blob download needed).
+  const preview = draft.image_url ? withToken(`${API_BASE}${draft.image_url}`) : '';
+
+  // Keep hash format consistent with addFiles() dedupe logic.
+  const hash = `${filename}_${actualSize}`;
+
+  const restoredFile: ReceiptFile = {
+    id,
+    file,
+    preview,
+    status: 'extracted',
+    isDuplicate: false,
+    isValid: true,
+    hash,
+  };
+  const uploadedKey = draft.image_path ? `${id}:${filename}:${actualSize}` : null;
+
+  const data: ReceiptData = {
+    vendor: draft.vendor || '',
+    date: draft.date || '',
+    invoice_no: draft.invoice_no || '',
+    amount: draft.amount || '0.00',
+    tax: draft.tax || '0.00',
+    total: draft.total || '0.00',
+    hostel_no: draft.hostel_no || '',
+    account_no: draft.account_no || '',
+    ifsc: draft.ifsc || '',
+    remarks: draft.remarks || '',
+    gstin: draft.gstin || '',
+    pan: draft.pan || '',
+    currency: draft.currency || '',
+    payment_method: draft.payment_method || '',
+    due_date: draft.due_date || '',
+    discount: draft.discount || '0.00',
+    po_number: draft.po_number || '',
+    place_of_supply: draft.place_of_supply || '',
+    confidence: draft.confidence !== undefined ? draft.confidence : null,
+    amount_paid: draft.amount_paid || '',
+    amount_remaining: draft.amount_remaining || '',
+    shipping_amount: draft.shipping_amount || '',
+    order_number: draft.order_number || '',
+    waybill_number: draft.waybill_number || '',
+    phone: draft.phone || '',
+    email: draft.email || '',
+    customer_name: draft.customer_name || '',
+    billing_address: draft.billing_address || '',
+    shipping_address: draft.shipping_address || '',
+    items_count: draft.items_count || '',
+    field_confidence: draft.field_confidence ?? null,
+    ocr_text: draft.ocr_text || '',
+  };
+  return { file: restoredFile, data, uploadedKey };
+};
+
+// Run Baseline DocTR sequentially so PyTorch CPU threads and RAM don't contend across parallel uploads.
+const OCR_CONCURRENCY = 1;
 
 type FileUploadProps = {
   batchId: number;
@@ -110,11 +183,19 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
 
       const response = await apiClient.post('/api/ocr/scan', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
-        timeout: 60000,
+        timeout: 120000,
       });
 
       const extracted = response.data;
       const defaultDraft = makeDraftData(file.file.name);
+
+      // A PDF comes back with its pages rendered as a PNG; use that from here on.
+      if (extracted.preview_png && isPdfFile(file.file)) {
+        const rendered = pdfToRenderedImage(file.file, extracted.preview_png);
+        setFiles(prev => prev.map(item => (
+          item.id === file.id ? { ...item, file: rendered.file, preview: rendered.preview } : item
+        )));
+      }
 
       setReceiptDataMap(prev => {
         const current = prev[file.id] ?? defaultDraft;
@@ -149,6 +230,8 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
           billing_address: current.billing_address || extracted.billing_address || '',
           shipping_address: current.shipping_address || extracted.shipping_address || '',
           items_count: current.items_count || extracted.items_count || '',
+          field_confidence: extracted.field_confidence ?? current.field_confidence ?? null,
+          ocr_text: extracted.ocr_text || current.ocr_text || '',
         };
 
         return { ...prev, [file.id]: next };
@@ -194,12 +277,18 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
   // Draft persistence refs
   const isSavingRef = useRef(false);
   const loadedRef = useRef(false);
+  const uploadedFileKeysRef = useRef<Set<string>>(new Set());
+  // Drafts the background queue made: every one already on screen, and those
+  // not yet saved from here (the server keeps 'new' drafts a save doesn't name).
+  const seenDraftIdsRef = useRef<Set<number>>(new Set());
+  const adoptedNewIdsRef = useRef<Set<number>>(new Set());
   const [draftStatus, setDraftStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
 
   // Load saved drafts on mount
   useEffect(() => {
     if (loadedRef.current) return;
     loadedRef.current = true;
+    uploadedFileKeysRef.current.clear();
 
     apiClient.get(`/api/staging/${batchId}/drafts`).then((res) => {
       const drafts = res.data?.drafts;
@@ -209,70 +298,15 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
       const restoredData: Record<string, ReceiptData> = {};
       const seenHashes = new Set<string>();
 
-      for (const draft of drafts) {
-        const id = `draft_${draft.id}`;
-        const filename = draft.image_path?.split('/').pop() || `receipt_${draft.id}.jpg`;
-
-        // Create a lightweight File stub without downloading the image blob.
-        // The real file size comes from the backend so the UI can display it.
-        const file = new File([], filename, { type: 'image/jpeg' });
-        const actualSize = draft.file_size || 0;
-        if (actualSize > 0) {
-          Object.defineProperty(file, 'size', { value: actualSize, writable: false });
-        }
-
-        // Use the direct static-served URL for the preview (no blob download needed).
-        const preview = draft.image_url ? `${API_BASE}${draft.image_url}` : '';
-
-        // Keep hash format consistent with addFiles() dedupe logic.
-        const hash = `${filename}_${actualSize}`;
-        if (seenHashes.has(hash)) {
-          continue;
-        }
-        seenHashes.add(hash);
-
-        restoredFiles.push({
-          id,
-          file,
-          preview,
-          status: 'extracted',
-          isDuplicate: false,
-          isValid: true,
-          hash,
-        });
-
-        restoredData[id] = {
-          vendor: draft.vendor || '',
-          date: draft.date || '',
-          invoice_no: draft.invoice_no || '',
-          amount: draft.amount || '0.00',
-          tax: draft.tax || '0.00',
-          total: draft.total || '0.00',
-          hostel_no: draft.hostel_no || '',
-          account_no: draft.account_no || '',
-          ifsc: draft.ifsc || '',
-          remarks: draft.remarks || '',
-          gstin: draft.gstin || '',
-          pan: draft.pan || '',
-          currency: draft.currency || '',
-          payment_method: draft.payment_method || '',
-          due_date: draft.due_date || '',
-          discount: draft.discount || '0.00',
-          po_number: draft.po_number || '',
-          place_of_supply: draft.place_of_supply || '',
-          confidence: draft.confidence !== undefined ? draft.confidence : null,
-          amount_paid: draft.amount_paid || '',
-          amount_remaining: draft.amount_remaining || '',
-          shipping_amount: draft.shipping_amount || '',
-          order_number: draft.order_number || '',
-          waybill_number: draft.waybill_number || '',
-          phone: draft.phone || '',
-          email: draft.email || '',
-          customer_name: draft.customer_name || '',
-          billing_address: draft.billing_address || '',
-          shipping_address: draft.shipping_address || '',
-          items_count: draft.items_count || '',
-        };
+      for (const draft of drafts as SavedDraft[]) {
+        seenDraftIdsRef.current.add(draft.id);
+        if (draft.status === 'new') adoptedNewIdsRef.current.add(draft.id);
+        const r = restoreDraft(draft);
+        if (seenHashes.has(r.file.hash)) continue;
+        seenHashes.add(r.file.hash);
+        restoredFiles.push(r.file);
+        restoredData[r.file.id] = r.data;
+        if (r.uploadedKey) uploadedFileKeysRef.current.add(r.uploadedKey);
       }
 
       if (restoredFiles.length > 0) {
@@ -325,15 +359,22 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
       billing_address: currentDataMap[f.id]?.billing_address || '',
       shipping_address: currentDataMap[f.id]?.shipping_address || '',
       items_count: currentDataMap[f.id]?.items_count || '',
+      field_confidence: currentDataMap[f.id]?.field_confidence ?? null,
+      ocr_text: currentDataMap[f.id]?.ocr_text || '',
       filename: f.file.name,
     }));
 
     const formData = new FormData();
     formData.append('metadata', JSON.stringify(metadata));
+    const adoptedSent = [...adoptedNewIdsRef.current];
+    formData.append('adopted_ids', JSON.stringify(adoptedSent));
 
+    const pendingKeys: string[] = [];
     for (const f of currentFiles) {
-      if (f.file.size > 0) {
+      const key = `${f.id}:${f.file.name}:${f.file.size}`;
+      if (f.file.size > 0 && !f.id.startsWith('draft_') && !uploadedFileKeysRef.current.has(key)) {
         formData.append('files', f.file, f.file.name);
+        pendingKeys.push(key);
       }
     }
 
@@ -341,6 +382,8 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
       headers: { 'Content-Type': 'multipart/form-data' },
       timeout: 60000,
     }).then(() => {
+      pendingKeys.forEach(k => uploadedFileKeysRef.current.add(k));
+      adoptedSent.forEach(id => adoptedNewIdsRef.current.delete(id));
       setDraftStatus('saved');
       setTimeout(() => setDraftStatus('idle'), 2000);
     }).catch(() => {
@@ -426,9 +469,67 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
     if (hasInvalid) clearSelection();
   }, [files, selectedIds, clearSelection]);
 
-  const handlePushSuccess = useCallback(() => {
-    apiClient.delete(`/api/staging/${batchId}/drafts`).catch(() => {});
-  }, [batchId]);
+  // Bills queued for this batch are read in the background; show each one as it finishes.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (!loadedRef.current) return;
+      apiClient.get(`/api/staging/${batchId}/drafts`).then((res) => {
+        const fresh = ((res.data?.drafts ?? []) as SavedDraft[])
+          .filter(d => d.status === 'new' && !seenDraftIdsRef.current.has(d.id));
+        if (fresh.length === 0) return;
+        const restored = fresh.map(d => {
+          seenDraftIdsRef.current.add(d.id);
+          adoptedNewIdsRef.current.add(d.id);
+          const r = restoreDraft(d);
+          if (r.uploadedKey) uploadedFileKeysRef.current.add(r.uploadedKey);
+          return r;
+        });
+        setFiles(prev => {
+          const have = new Set(prev.map(f => f.hash));
+          return [...prev, ...restored.map(r => r.file).filter(f => !have.has(f.hash))];
+        });
+        setReceiptDataMap(prev => {
+          const next = { ...prev };
+          restored.forEach(r => { next[r.file.id] = r.data; });
+          return next;
+        });
+        addToast(`${restored.length} queued bill(s) read and added as drafts`, 'info', 2500);
+      }).catch(() => {});
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [batchId, setFiles, addToast]);
+
+  const forgetFiles = useCallback((ids: string[]) => {
+    removeFiles(ids);
+    setReceiptDataMap(prev => {
+      const next = { ...prev };
+      ids.forEach(id => delete next[id]);
+      return next;
+    });
+  }, [removeFiles]);
+
+  // Pushed bills are in the database now; the server already dropped their drafts.
+  const handlePushSuccess = useCallback((pushedIds: string[]) => {
+    forgetFiles(pushedIds);
+  }, [forgetFiles]);
+
+  const handleDiscardAll = useCallback(() => {
+    openConfirm({
+      title: `Discard all ${filesRef.current.length} draft(s)?`,
+      message: 'The images and everything extracted from them are deleted. Nothing is saved to the database. Receipts you already pushed are not affected.',
+      confirmText: 'Discard drafts',
+      cancelText: 'Keep',
+      onConfirm: () => {
+        apiClient.delete(`/api/staging/${batchId}/drafts`).then(() => {
+          adoptedNewIdsRef.current.clear();
+          uploadedFileKeysRef.current.clear();
+          setFiles([]);
+          setReceiptDataMap({});
+          addToast('Drafts discarded', 'success');
+        }).catch(() => addToast('Could not discard the drafts', 'error'));
+      },
+    });
+  }, [batchId, openConfirm, setFiles, addToast]);
 
   const handleApproveReceipt = useCallback((fileId: string) => {
     markFilesApproved([fileId]);
@@ -453,7 +554,7 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
         ref={inputRef}
         type="file"
         multiple
-        accept="image/jpeg,image/png,image/jpg,image/webp,image/bmp"
+        accept="image/jpeg,image/png,image/jpg,image/webp,image/bmp,application/pdf,.pdf"
         className="hidden"
         onChange={onInputChange}
       />
@@ -483,7 +584,7 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
                 {isDragging ? 'Drop receipts here!' : 'Click to upload or drag & drop'}
               </h3>
               <p className="text-sm text-slate-500">
-                Support for JPEG, PNG, WebP, and BMP files.
+                Support for JPEG, PNG, WebP, BMP and PDF files.
               </p>
             </div>
           </div>
@@ -554,12 +655,12 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
                 <DeleteButton
                   selectedIds={selectedIds}
                   onDeleteSuccess={(ids) => {
-                    removeFiles(ids);
-                    setReceiptDataMap(prev => {
-                      const next = { ...prev };
-                      ids.forEach(id => delete next[id]);
-                      return next;
-                    });
+                    forgetFiles(ids);
+                    // An empty screen never saves, so clear the stored drafts here.
+                    if (ids.length >= files.length) {
+                      apiClient.delete(`/api/staging/${batchId}/drafts`).catch(() => {});
+                      adoptedNewIdsRef.current.clear();
+                    }
                   }}
                   onClearSelection={clearSelection}
                 />
@@ -569,7 +670,20 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
                 >
                   <Plus size={16} /> Add More
                 </button>
+                <button
+                  type="button"
+                  onClick={handleDiscardAll}
+                  title="Delete every draft in this batch without saving anything to the database"
+                  className="flex items-center gap-1.5 text-sm font-semibold text-red-700 bg-red-50 hover:bg-red-100 px-3 py-1 rounded-lg transition-colors border border-red-200"
+                >
+                  <Trash2 size={16} /> Discard drafts
+                </button>
                 <ExportButton
+                  batchId={batchId}
+                  files={files}
+                  receiptDataMap={receiptDataMap}
+                />
+                <DraftTemplateExport
                   batchId={batchId}
                   files={files}
                   receiptDataMap={receiptDataMap}

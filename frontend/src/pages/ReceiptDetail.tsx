@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   useReceipt, useReceiptEdits, useUpdateReceipt, useUpdateStatus,
   useReceipts, useDeleteReceipt, useDeleteReceiptImage,
@@ -7,13 +7,23 @@ import {
 import { ImageStrip } from '../components/ImageStrip';
 import {
   ChevronLeft, ChevronRight, Save, ZoomIn, ZoomOut, RotateCcw,
-  Clock, Trash2, ImageOff, AlertTriangle,
+  Clock, Trash2, ImageOff, AlertTriangle, Lock, Unlock, CheckCircle2, BadgeCheck,
 } from 'lucide-react';
 
-import { API_BASE } from '../api/client';
+import { API_BASE, withToken } from '../api/client';
 import { useModal } from '../components/modal/useModal';
 import { useFieldConfig } from '../hooks/useSettings';
 import AccuracyPill from '../components/AccuracyPill';
+import IssueList, { ConfidenceTag } from '../components/IssueBadges';
+import { confidenceClass } from '../utils/confidence';
+import { can, useCurrentUser } from '../hooks/useAuth';
+import { useAuditEvents, useReviewQueue, useValidationRules } from '../hooks/useReview';
+import { describeAuditEvent as describeEvent } from '../utils/auditEvents';
+import { useToast } from '../hooks/useToast';
+import { errorMessage } from '../api/client';
+import QueryErrorBanner from '../components/QueryErrorBanner';
+import { useMarkPaid } from '../hooks/useFinance';
+import { formatDate } from '../utils/formatters';
 
 // ───── Inline Editable Field (click-to-edit, no icon) ─────
 
@@ -25,31 +35,38 @@ interface FieldDef {
 }
 
 function InlineField({
-  field, value, onChange, isMissing,
+  field, value, onChange, isMissing, confidence, threshold, issue, readOnly,
 }: {
   field: FieldDef;
   value: string;
   onChange: (val: string) => void;
   isMissing: boolean;
+  confidence?: number;
+  threshold: number;
+  issue?: string;
+  readOnly?: boolean;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const highlight = isMissing ? 'bg-amber-50 border border-amber-200' : confidenceClass(confidence, threshold) || (issue ? 'bg-amber-50/60 ring-1 ring-amber-200' : 'hover:bg-slate-50');
 
   return (
-    <div className={`flex items-center gap-2 py-1.5 px-2 rounded ${isMissing ? 'bg-amber-50 border border-amber-200' : 'hover:bg-slate-50'}`}>
+    <div className={`flex items-center gap-2 py-1.5 px-2 rounded my-0.5 ${highlight}`} title={issue}>
       <label className="w-24 shrink-0 text-[11px] font-semibold text-slate-500 uppercase tracking-wider flex items-center gap-1">
-        {isMissing && <AlertTriangle size={10} className="text-amber-500" />}
+        {(isMissing || issue) && <AlertTriangle size={10} className="text-amber-500" />}
         {field.label}
       </label>
       <input
         ref={inputRef}
         type={field.type || 'text'}
         value={value}
+        readOnly={readOnly}
         onChange={e => onChange(e.target.value)}
         placeholder={`Enter ${field.label.toLowerCase()}`}
-        className={`flex-1 text-sm font-medium bg-transparent border-b border-transparent focus:border-primary outline-none py-0.5 px-1 transition-colors ${
+        className={`flex-1 min-w-0 text-sm font-medium bg-transparent border-b border-transparent focus:border-primary outline-none py-0.5 px-1 transition-colors ${
           value ? 'text-slate-800' : 'text-slate-400 italic'
         }`}
       />
+      <ConfidenceTag conf={confidence} threshold={threshold} />
     </div>
   );
 }
@@ -139,7 +156,7 @@ function ImageViewer({ src }: { src: string | null }) {
           }}
         >
           <img
-            src={`${API_BASE}/data/${src}`}
+            src={withToken(`${API_BASE}/data/${src}`)}
             alt="Receipt"
             className="max-w-full max-h-full object-contain select-none"
             draggable={false}
@@ -205,13 +222,19 @@ export default function ReceiptDetail() {
   const navigate = useNavigate();
   const receiptId = id ? parseInt(id) : undefined;
 
-  const { data: receipt, isLoading } = useReceipt(receiptId);
+  const { data: receipt, isLoading, isError, error, refetch } = useReceipt(receiptId);
   const { data: edits } = useReceiptEdits(receiptId);
   const updateReceipt = useUpdateReceipt();
   const updateStatus = useUpdateStatus();
   const deleteReceipt = useDeleteReceipt();
   const deleteImage = useDeleteReceiptImage();
   const { openConfirm } = useModal();
+  const { role } = useCurrentUser();
+  const { addToast } = useToast();
+  const markPaid = useMarkPaid();
+  const { data: rules } = useValidationRules();
+  const threshold = rules?.low_confidence ?? 0.8;
+  const { data: history } = useAuditEvents({ entity: 'receipt', entity_id: receiptId, limit: 100 }, !!receiptId && can.audit(role));
 
   // Dynamic fields from settings
   const { data: fieldConfig } = useFieldConfig();
@@ -248,12 +271,21 @@ export default function ReceiptDetail() {
     setDirty(false);
   }, [receipt, FIELDS]);
 
-  // Navigation
-  const currentIdx = batchReceipts.findIndex(r => r.id === receiptId);
-  const prevId = currentIdx > 0 ? batchReceipts[currentIdx - 1].id : null;
-  const nextId = currentIdx < batchReceipts.length - 1 ? batchReceipts[currentIdx + 1].id : null;
+  // Navigation: through the batch, or — opened from Inbox → Needs review —
+  // through the review list in its priority order.
+  const [searchParams] = useSearchParams();
+  const fromReview = searchParams.get('from') === 'review';
+  const { data: reviewData } = useReviewQueue();
+  const navIds = fromReview ? (reviewData?.receipts ?? []).map(r => r.id) : batchReceipts.map(r => r.id);
+  const currentIdx = navIds.indexOf(receiptId ?? -1);
+  const prevId = currentIdx > 0 ? navIds[currentIdx - 1] : null;
+  // A reviewed bill leaves the review list; carry on from its first entry.
+  const nextId = currentIdx >= 0
+    ? (currentIdx < navIds.length - 1 ? navIds[currentIdx + 1] : null)
+    : (fromReview ? navIds.find(i => i !== receiptId) ?? null : null);
 
-  const goTo = useCallback((rid: number) => navigate(`/receipts/${rid}`, { replace: true }), [navigate]);
+  const goTo = useCallback((rid: number) => navigate(`/receipts/${rid}${fromReview ? '?from=review' : ''}`, { replace: true }),
+    [navigate, fromReview]);
 
   const handleFieldChange = useCallback((key: string, val: string) => {
     setFormValues(prev => ({ ...prev, [key]: val }));
@@ -284,7 +316,8 @@ export default function ReceiptDetail() {
     if (Object.keys(updates).length === 0 && receipt?.status === 'reviewed') return;
 
     const doStatusUpdate = () => {
-      if (receipt?.status !== 'reviewed' && receipt?.status !== 'locked') {
+      // Saving counts as reviewing, for roles allowed to review.
+      if (receipt?.status !== 'reviewed' && receipt?.status !== 'locked' && can.review(role)) {
         updateStatus.mutate({ id: receiptId, status: 'reviewed' });
       }
     };
@@ -292,30 +325,36 @@ export default function ReceiptDetail() {
     if (Object.keys(updates).length > 0) {
       updateReceipt.mutate(
         { id: receiptId, updates: updates as Partial<import('../types').Receipt> },
-        { onSuccess: doStatusUpdate },
+        {
+          onSuccess: doStatusUpdate,
+          onError: (err) => addToast(errorMessage(err, 'Could not save'), 'error'),
+        },
       );
     } else {
       doStatusUpdate();
     }
     setDirty(false);
-  }, [receiptId, buildUpdates, receipt?.status, updateStatus, updateReceipt]);
+  }, [receiptId, buildUpdates, receipt?.status, updateStatus, updateReceipt, role, addToast]);
 
   const handleSaveAndNext = useCallback(() => {
     handleSave();
     if (nextId) setTimeout(() => goTo(nextId), 150);
-  }, [handleSave, nextId, goTo]);
+    else if (fromReview) setTimeout(() => navigate('/inbox?tab=review'), 150);
+  }, [handleSave, nextId, goTo, fromReview, navigate]);
 
   // Keyboard nav
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      // Work from inside a field too: same keys as the drafts screen.
+      if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); handleSaveAndNext(); return; }
+      if (e.ctrlKey && e.key === 's') { e.preventDefault(); handleSave(); return; }
       if ((e.target as HTMLElement).tagName === 'INPUT') return;
       if (e.key === 'ArrowLeft' && prevId) goTo(prevId);
       if (e.key === 'ArrowRight' && nextId) goTo(nextId);
-      if (e.ctrlKey && e.key === 's') { e.preventDefault(); handleSave(); }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [prevId, nextId, goTo, handleSave]);
+  }, [prevId, nextId, goTo, handleSave, handleSaveAndNext]);
 
   const handleDelete = () => {
     if (!receiptId) return;
@@ -352,9 +391,34 @@ export default function ReceiptDetail() {
       <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-primary"></div>
     </div>
   );
+  if (isError) return (
+    <div className="p-8">
+      <QueryErrorBanner
+        title="Failed to load receipt"
+        error={error}
+        onRetry={() => void refetch()}
+      />
+    </div>
+  );
   if (!receipt) return <div className="p-8 text-center text-red-500">Receipt not found</div>;
 
   const missingFields = FIELDS.filter(f => f.required && !formValues[f.key]);
+  const locked = receipt.status === 'locked';
+  const readOnly = locked || !can.edit(role);
+  const issueByField: Record<string, string> = {};
+  for (const i of receipt.issues ?? []) {
+    if (i.field && i.level !== 'info') issueByField[i.field] = i.message;
+  }
+  const setStatusTo = (status: string) => {
+    if (!receiptId) return;
+    if (dirty && status === 'locked') {
+      addToast('Save your changes before locking', 'warning');
+      return;
+    }
+    updateStatus.mutate({ id: receiptId, status }, {
+      onError: (err) => addToast(errorMessage(err, 'Could not change status'), 'error'),
+    });
+  };
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
@@ -378,7 +442,9 @@ export default function ReceiptDetail() {
           </button>
           <span className="text-sm text-slate-500 ml-2">
             Receipt <strong>#{receipt.id}</strong>
-            {batchReceipts.length > 0 && <> ({currentIdx + 1}/{batchReceipts.length})</>}
+            {fromReview
+              ? <> · <span className="text-amber-700 font-medium">{navIds.length} left to review</span></>
+              : batchReceipts.length > 0 && <> ({currentIdx + 1}/{batchReceipts.length})</>}
           </span>
           {receipt.status && (
             <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ml-2 ${
@@ -391,6 +457,12 @@ export default function ReceiptDetail() {
             </span>
           )}
           <AccuracyPill confidence={receipt.confidence} className="ml-2" />
+          {receipt.currency && receipt.currency.toUpperCase() !== 'INR' && (
+            <span title="Amounts on this bill are in this currency, not rupees"
+              className="text-[10px] font-bold px-2 py-0.5 rounded-full ml-1 bg-sky-100 text-sky-800">
+              {receipt.currency.toUpperCase()}
+            </span>
+          )}
 
           {missingFields.length > 0 && (
             <span className="text-[10px] font-bold text-amber-600 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full ml-1">
@@ -399,12 +471,51 @@ export default function ReceiptDetail() {
           )}
         </div>
         <div className="flex items-center gap-2">
-          <button onClick={handleDeleteImage} className="p-1.5 text-slate-400 hover:text-red-500 rounded" title="Remove image">
-            <ImageOff size={16} />
-          </button>
-          <button onClick={handleDelete} className="p-1.5 text-slate-400 hover:text-red-500 rounded" title="Delete receipt">
-            <Trash2 size={16} />
-          </button>
+          {(receipt.due_date || receipt.paid_at) && (
+            receipt.paid_at ? (
+              <button onClick={() => markPaid.mutate({ id: receipt.id, paid: false })} disabled={!can.edit(role)}
+                title="Paid — click to mark unpaid again"
+                className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 disabled:cursor-default">
+                <BadgeCheck size={12} />Paid {formatDate(receipt.paid_at)}
+              </button>
+            ) : can.edit(role) && (
+              <button onClick={() => markPaid.mutate({ id: receipt.id, paid: true }, {
+                onSuccess: () => addToast('Marked paid', 'success'),
+              })} title={`Due ${formatDate(receipt.due_date)} — mark it paid to take it off Payables`}
+                className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50">
+                <BadgeCheck size={12} />Mark paid
+              </button>
+            )
+          )}
+          {receipt.status !== 'locked' && receipt.status !== 'reviewed' && can.review(role) && (
+            <button onClick={() => setStatusTo('reviewed')}
+              className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50">
+              <CheckCircle2 size={12} />Mark reviewed
+            </button>
+          )}
+          {can.lock(role) && (
+            receipt.status === 'locked' ? (
+              <button onClick={() => setStatusTo('reviewed')} title="Unlock so it can be edited again"
+                className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-purple-200 text-purple-700 hover:bg-purple-50">
+                <Unlock size={12} />Unlock
+              </button>
+            ) : (
+              <button onClick={() => setStatusTo('locked')} title="Lock: no further edits or deletion"
+                className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50">
+                <Lock size={12} />Lock
+              </button>
+            )
+          )}
+          {!locked && can.edit(role) && (
+            <button onClick={handleDeleteImage} className="p-1.5 text-slate-400 hover:text-red-500 rounded" title="Remove image">
+              <ImageOff size={16} />
+            </button>
+          )}
+          {!locked && can.delete(role) && (
+            <button onClick={handleDelete} className="p-1.5 text-slate-400 hover:text-red-500 rounded" title="Delete receipt">
+              <Trash2 size={16} />
+            </button>
+          )}
           <button
             onClick={() => setShowAudit(!showAudit)}
             className={`flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
@@ -412,7 +523,7 @@ export default function ReceiptDetail() {
             }`}
           >
             <Clock size={12} />
-            Audit ({edits?.length || 0})
+            History ({history ? history.length : edits?.length || 0})
           </button>
         </div>
       </div>
@@ -428,6 +539,14 @@ export default function ReceiptDetail() {
         <div className="w-2/5 flex flex-col overflow-hidden bg-white">
           {/* Fields */}
           <div className="flex-1 overflow-y-auto px-4 py-3">
+            {locked && (
+              <div className="mb-3 flex items-center gap-2 rounded-lg border border-purple-200 bg-purple-50 px-3 py-2 text-xs text-purple-800">
+                <Lock size={14} />Locked. It can't be edited or deleted{can.lock(role) ? ' until it is unlocked' : ''}.
+              </div>
+            )}
+            {receipt.issues && receipt.issues.length > 0 && (
+              <div className="mb-3"><IssueList issues={receipt.issues} /></div>
+            )}
             {FIELDS.map(f => (
               <InlineField
                 key={f.key}
@@ -435,12 +554,29 @@ export default function ReceiptDetail() {
                 value={formValues[f.key] ?? ''}
                 onChange={val => handleFieldChange(f.key, val)}
                 isMissing={!!f.required && !formValues[f.key]}
+                confidence={receipt.field_confidence?.[f.key]}
+                threshold={threshold}
+                issue={issueByField[f.key]}
+                readOnly={readOnly}
               />
             ))}
           </div>
 
           {/* Audit log (collapsible) */}
-          {showAudit && edits && edits.length > 0 && (
+          {showAudit && history && (
+            <div className="border-t border-slate-200 max-h-48 overflow-y-auto px-4 py-2 bg-slate-50 text-xs">
+              {history.length === 0 && <div className="text-slate-400 py-1">No recorded changes yet.</div>}
+              {history.map((e) => (
+                <div key={e.id} className="flex items-start gap-2 py-1 border-b border-slate-100 last:border-0">
+                  <span className="font-semibold text-primary w-16 shrink-0">{e.action}</span>
+                  <span className="text-slate-600 flex-1 break-words">{describeEvent(e)}</span>
+                  <span className="text-slate-400 shrink-0">{e.username || 'local'}</span>
+                  <span className="text-slate-400 shrink-0">{new Date(e.ts).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          {showAudit && !history && edits && edits.length > 0 && (
             <div className="border-t border-slate-200 max-h-40 overflow-y-auto px-4 py-2 bg-slate-50 text-xs">
               {edits.map((e, i) => (
                 <div key={i} className="flex items-center gap-2 py-1 border-b border-slate-100 last:border-0">
@@ -459,7 +595,7 @@ export default function ReceiptDetail() {
             <div className="flex gap-2">
               <button
                 onClick={handleSave}
-                disabled={updateReceipt.isPending}
+                disabled={updateReceipt.isPending || readOnly}
                 className="flex items-center gap-1.5 px-4 py-2 text-sm font-medium bg-primary text-white rounded-lg hover:bg-[#153a5c] disabled:opacity-50 transition-colors"
               >
                 <Save size={14} />
@@ -467,12 +603,12 @@ export default function ReceiptDetail() {
               </button>
               <button
                 onClick={handleSaveAndNext}
-                disabled={updateReceipt.isPending || !nextId}
+                disabled={updateReceipt.isPending || (!nextId && !fromReview) || readOnly}
                 className="flex items-center gap-1.5 px-4 py-2 text-sm font-medium bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 disabled:opacity-50 transition-colors"
               >
-                <Save size={14} />
-                Save & Next
-                <ChevronRight size={14} />
+                <CheckCircle2 size={14} />
+                {can.review(role) ? 'Approve & next' : 'Save & next'}
+                <kbd className="rounded bg-emerald-800/60 px-1.5 text-[10px] font-medium">Ctrl ↵</kbd>
               </button>
             </div>
             {dirty && <span className="text-[10px] font-medium text-amber-600">Unsaved changes</span>}

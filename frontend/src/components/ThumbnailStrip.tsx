@@ -18,7 +18,7 @@ const ThumbnailStrip = ({
   setActiveIndex,
   onDeleteImage,
 }: ThumbnailStripProps) => {
-  const activeThumbRef = useRef<HTMLButtonElement>(null);
+  const activeThumbRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     activeThumbRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -38,10 +38,18 @@ const ThumbnailStrip = ({
         style={{ scrollbarWidth: 'none' /* Hide scrollbar for cleaner look */ }}
       >
         {files.map((file, index) => (
-          <button
+          <div
             key={file.id}
             ref={activeIndex === index ? activeThumbRef : undefined}
+            role="button"
+            tabIndex={0}
             onClick={() => setActiveIndex(index)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                setActiveIndex(index);
+              }
+            }}
             className={`
               relative shrink-0 w-full aspect-square rounded-lg overflow-hidden border-2 transition-all duration-150 focus:outline-none bg-white
               ${activeIndex === index
@@ -50,11 +58,17 @@ const ThumbnailStrip = ({
               }
             `}
           >
-            <img
-              src={file.preview}
-              alt={file.file.name}
-              className="w-full h-full object-cover"
-            />
+            {file.preview ? (
+              <img
+                src={file.preview}
+                alt={file.file.name}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center bg-slate-100 text-xs font-semibold text-slate-500">
+                PDF
+              </div>
+            )}
 
             {onDeleteImage && (
               <div className="absolute top-1 right-1 opacity-0 hover:opacity-100 group-hover:opacity-100 transition-opacity">
@@ -81,7 +95,7 @@ const ThumbnailStrip = ({
             <div className="absolute bottom-1 right-1 pointer-events-none">
                 <StatusBadge status={file.status} compact />
             </div>
-          </button>
+          </div>
         ))}
       </div>
     </div>

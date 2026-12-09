@@ -1,4 +1,4 @@
-# Receipt Processor Pro — Backend
+# AuditArk — Backend
 
 Offline Financial Data & Reporting Engine built with FastAPI + SQLite.
 

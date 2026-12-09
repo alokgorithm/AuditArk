@@ -10,6 +10,7 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
 
+from services.export_safety import xml_escape
 from services.report_engine import vendor_report, monthly_report, hostel_report
 
 MARGIN = 15 * mm
@@ -73,7 +74,7 @@ def generate_vendor_pdf(conn: sqlite3.Connection, vendor: str, month=None, year=
     elif year:
         period = f" — {year}"
 
-    elements.append(Paragraph(f"Vendor Report: {vendor}{period}", title_style))
+    elements.append(Paragraph(f"Vendor Report: {xml_escape(vendor)}{xml_escape(period)}", title_style))
     elements.append(Paragraph(f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M')}", styles["Normal"]))
     elements.append(Spacer(1, 8 * mm))
 
@@ -130,7 +131,7 @@ def generate_monthly_pdf(conn: sqlite3.Connection, month: int, year: int) -> io.
     title_style = ParagraphStyle("Title2", parent=styles["Title"], fontSize=16, spaceAfter=6)
     elements = []
 
-    elements.append(Paragraph(f"Monthly Report: {MONTH_NAMES[month]} {year}", title_style))
+    elements.append(Paragraph(f"Monthly Report: {xml_escape(MONTH_NAMES[month])} {year}", title_style))
     elements.append(Paragraph(f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M')}", styles["Normal"]))
     elements.append(Spacer(1, 8 * mm))
 

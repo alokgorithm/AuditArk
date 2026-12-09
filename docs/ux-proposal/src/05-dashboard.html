@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="app.css">
+<style>
+.wrap { padding: 4px 24px 18px; display: flex; flex-direction: column; gap: 14px; overflow: hidden; }
+.kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+.kpi .t { font-size: 11.5px; color: #64748b; font-weight: 600; } .kpi .v { font-size: 22px; font-weight: 800; color: #1e293b; margin-top: 4px; }
+.kpi .d { font-size: 11px; margin-top: 2px; }
+.row2 { display: grid; grid-template-columns: 1.5fr 1fr; gap: 14px; }
+.row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; }
+.hb { display: grid; grid-template-columns: 130px 1fr 74px; gap: 8px; align-items: center; font-size: 12px; margin-top: 7px; }
+.hb .tr { height: 12px; } .hb .tr i { display: block; height: 12px; border-radius: 0 4px 4px 0; background: #257de0; }
+.meter { display: grid; grid-template-columns: 90px 1fr auto; gap: 8px; align-items: center; font-size: 12px; margin-top: 8px; }
+.age { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+.age div { display: block; }
+.age b { font-size: 15px !important; margin: 1px 0 !important; }
+.age div { border-radius: 10px; padding: 8px 10px; font-size: 11px; }
+.age b { display: block; font-size: 16px; margin-top: 2px; }
+.cur { display: flex; justify-content: space-between; font-size: 12.5px; padding: 6px 0; border-bottom: 1px solid #f1f5f9; }
+.filters { display: flex; gap: 8px; }
+.filters span { border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px 10px; font-size: 12px; }
+</style></head>
+<body data-on="dashboard">
+<div class="app"><aside class="side"></aside>
+<main class="main" style="position:relative"><div class="panel">
+  <div class="head">
+    <div><h1>Dashboard</h1><div class="sub">December 2026 · all hostels · amounts in ₹ (foreign bills converted at the bill-date rate)</div></div>
+    <div class="filters"><span>📅 December 2026 ▾</span><span>All hostels ▾</span><span>⇩ Month report</span></div>
+  </div>
+  <div class="wrap">
+    <div class="kpis">
+      <div class="card kpi"><div class="t">Spent this month</div><div class="v num">₹ 1,84,620</div><div class="d" style="color:#b45309">▲ 12% vs Nov</div></div>
+      <div class="card kpi"><div class="t">Waiting for review</div><div class="v num" style="color:#b45309">₹ 48,320</div><div class="d muted">12 bills · oldest 4 days</div></div>
+      <div class="card kpi"><div class="t">GST input credit (claimable)</div><div class="v num" style="color:#047857">₹ 14,906</div><div class="d muted">CGST 6,210 · SGST 6,210 · IGST 2,486</div></div>
+      <div class="card kpi"><div class="t">Payables due in 7 days</div><div class="v num">₹ 22,140</div><div class="d" style="color:#b91c1c">⛔ ₹ 6,400 overdue</div></div>
+      <div class="card kpi"><div class="t">Duplicates caught</div><div class="v num">₹ 5,088</div><div class="d muted">2 bills not paid twice</div></div>
+    </div>
+    <div class="row2">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between"><div><div class="ctitle">Monthly spending by hostel</div><div class="csub">Last 6 months, ₹ · hover a bar for the split</div></div><span class="btn sm">▦ Table</span></div>
+        <div style="display:flex;gap:14px;font-size:11px;color:#475569;margin:8px 0 2px">
+          <span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#257de0"></i> Hostel 1</span>
+          <span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#f47230"></i> Hostel 2</span>
+          <span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#00b894"></i> Hostel 4</span>
+          <span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#9c9c9c"></i> Other</span></div>
+        <svg width="100%" height="190" viewBox="0 0 640 190">
+          <g font-size="10" fill="#666">
+            <line x1="44" x2="636" y1="160" y2="160" stroke="#c8c8c8"/><line x1="44" x2="636" y1="110" y2="110" stroke="#e7e7e7"/><line x1="44" x2="636" y1="60" y2="60" stroke="#e7e7e7"/><line x1="44" x2="636" y1="10" y2="10" stroke="#e7e7e7"/>
+            <text x="38" y="163" text-anchor="end">₹0</text><text x="38" y="113" text-anchor="end">₹1L</text><text x="38" y="63" text-anchor="end">₹2L</text><text x="38" y="13" text-anchor="end">₹3L</text>
+          </g>
+          <g id="bars"></g>
+        </svg>
+      </div>
+      <div class="card">
+        <div class="ctitle">Budgets — December</div><div class="csub">Spent vs monthly limit</div>
+        <div class="meter"><span>Hostel 1</span><div class="bar"><i style="width:64%"></i></div><span class="num muted">✓ 64%</span></div>
+        <div class="meter"><span>Hostel 2</span><div class="bar" style="background:#fdf0cf"><i style="width:91%;background:#fbb315"></i></div><span class="num" style="color:#b45309">⚠ 91%</span></div>
+        <div class="meter"><span>Hostel 4</span><div class="bar"><i style="width:78%"></i></div><span class="num muted">✓ 78%</span></div>
+        <div class="meter"><span>Groceries</span><div class="bar" style="background:#f8dcdc"><i style="width:100%;background:#dc3c3d"></i></div><span class="num" style="color:#b91c1c">⛔ 112%</span></div>
+        <div class="meter"><span>Electrical</span><div class="bar"><i style="width:35%"></i></div><span class="num muted">✓ 35%</span></div>
+        <div style="margin-top:12px;font-size:11.5px;background:#fef2f2;color:#991b1b;border-radius:8px;padding:7px 10px">⛔ Groceries is ₹ 4,320 over its ₹ 36,000 limit with 23 days left.</div>
+      </div>
+    </div>
+    <div class="row3">
+      <div class="card">
+        <div class="ctitle">Top vendors this month</div><div class="csub">₹, share of spend</div>
+        <div class="hb"><span>Sharma Milk Agency</span><div class="tr"><i style="width:100%"></i></div><span class="num">₹ 41,250</span></div>
+        <div class="hb"><span>PARKASH BROTHERS</span><div class="tr"><i style="width:72%"></i></div><span class="num">₹ 29,700</span></div>
+        <div class="hb"><span>Gupta Electricals</span><div class="tr"><i style="width:38%"></i></div><span class="num">₹ 15,600</span></div>
+        <div class="hb"><span>Surabhi Hardwares</span><div class="tr"><i style="width:21%"></i></div><span class="num">₹ 8,750</span></div>
+        <div class="hb"><span>Others (14)</span><div class="tr"><i style="width:55%;background:#9c9c9c"></i></div><span class="num">₹ 22,480</span></div>
+      </div>
+      <div class="card">
+        <div class="ctitle">Payables ageing</div><div class="csub">Unpaid bills by due date</div>
+        <div class="age">
+          <div style="background:#fef2f2;color:#991b1b">⛔ Overdue<b class="num">₹ 6,400</b>3 bills</div>
+          <div style="background:#fffbeb;color:#92400e">⚠ This week<b class="num">₹ 22,140</b>6 bills</div>
+          <div style="background:#f1f5f9;color:#334155">Next week<b class="num">₹ 17,900</b>4 bills</div>
+          <div style="background:#f1f5f9;color:#334155">Later<b class="num">₹ 31,200</b>9 bills</div>
+        </div>
+        
+      </div>
+      <div class="card">
+        <div class="ctitle">Spend by currency</div><div class="csub">Never added together without converting</div>
+        <div class="cur"><span>₹ INR · 41 bills</span><b class="num">₹ 1,72,305</b></div>
+        <div class="cur"><span>$ USD · 5 bills</span><b class="num">$ 141.00 <span class="muted" style="font-weight:400">≈ ₹ 11,910</span></b></div>
+        <div class="cur"><span>€ EUR · 1 bill</span><b class="num">€ 4.50 <span class="muted" style="font-weight:400">≈ ₹ 405</span></b></div>
+        <div class="csub" style="margin-top:8px">Rates: set per bill, or a monthly rate in Settings → Currencies.</div>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="dot" style="left:24px;top:86px">1</div>
+<div class="dot" style="left:408px;top:500px">2</div>
+<div class="dot" style="left:788px;top:500px">3</div>
+<div class="notes" style="left:40px;right:40px;top:775px;grid-template-columns:repeat(3,1fr)"><div class="note"><span class="nk">1</span><b>Answers an accountant’s first questions</b>: spent, pending, claimable GST, what’s due, what was saved.</div><div class="note"><span class="nk">2</span><b>Payables ageing</b> from the due dates OCR already reads.</div><div class="note"><span class="nk">3</span><b>Fixes today’s bug</b>: ₹ 10,135 “grand total” mixed ₹, $, € and £.</div></div>
+</main></div>
+<script src="side.js"></script>
+<script>
+// Stacked monthly bars: 4 series in fixed slot order, 2px gaps, rounded top only.
+const months = ['Jul','Aug','Sep','Oct','Nov','Dec'];
+const data = [[52,38,40,12],[58,41,44,10],[49,47,39,14],[61,50,48,11],[55,49,45,16],[63,54,52,16]]; // ₹ thousands
+const colors = ['#257de0','#f47230','#00b894','#9c9c9c'];
+const g = document.getElementById('bars'); const y = v => 160 - v * 0.5; let out = '';
+data.forEach((d, i) => {
+  const x = 70 + i * 96, w = 44; let acc = 0;
+  d.forEach((v, k) => {
+    const top = y(acc + v), h = (acc + v - acc) * 0.5 - (k < d.length - 1 ? 2 : 0); acc += v;
+    out += k === d.length - 1
+      ? `<path fill="${colors[k]}" d="M${x},${top + h} V${top + 4} Q${x},${top} ${x + 4},${top} H${x + w - 4} Q${x + w},${top} ${x + w},${top + 4} V${top + h} Z"/>`
+      : `<rect x="${x}" y="${top + 2}" width="${w}" height="${h}" fill="${colors[k]}"/>`;
+  });
+  out += `<text x="${x + w / 2}" y="176" text-anchor="middle" font-size="10" fill="#666">${months[i]}</text>`;
+});
+g.innerHTML = out;
+</script>
+</body></html>

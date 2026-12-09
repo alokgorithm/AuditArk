@@ -8,17 +8,20 @@ import { ImageStrip } from '../components/ImageStrip';
 import { DataTable } from '../components/DataTable';
 import { formatCurrency, formatDate } from '../utils/formatters';
 import type { Receipt } from '../types';
-import { FileSpreadsheet, FileText, Trash2, ArrowLeft } from 'lucide-react';
-import { apiClient } from '../api/client';
+import { Trash2, ArrowLeft, Download, Lock } from 'lucide-react';
+import { IssueIcon } from '../components/IssueBadges';
 import { useModal } from '../components/modal/useModal';
 import { useFieldConfig } from '../hooks/useSettings';
 import AccuracyPill from '../components/AccuracyPill';
+import ExportFlowModal from '../components/ExportFlowModal';
+import QueryErrorBanner from '../components/QueryErrorBanner';
+
 
 const COLUMN_META: Record<string, { header: string; sortable?: boolean; render?: (r: Receipt) => React.ReactNode }> = {
   date: { header: 'Date', sortable: true, render: (r) => formatDate(r.date) },
-  vendor: { 
-    header: 'Vendor', 
-    sortable: true, 
+  vendor: {
+    header: 'Vendor',
+    sortable: true,
     render: (r) => (
       <div className="flex items-center gap-2">
         <span className="font-medium text-slate-800">{r.vendor || 'Unknown'}</span>
@@ -38,7 +41,7 @@ const COLUMN_META: Record<string, { header: string; sortable?: boolean; render?:
       r.status === 'processing' ? 'bg-blue-100 text-blue-700' :
       r.status === 'pending' ? 'bg-slate-100 text-slate-600' :
       'bg-amber-100 text-amber-700'
-    }`}>{r.status}</span>
+    }`}>{r.status === 'locked' && <Lock className="inline w-3 h-3 mr-0.5 -mt-0.5" />}{r.status}</span>
   )},
   confidence: { header: 'Accuracy', sortable: true, render: (r) => <AccuracyPill confidence={r.confidence} /> },
   account_no: { header: 'Account No', sortable: true },
@@ -74,7 +77,8 @@ export default function ReceiptBrowser() {
     batchIdParam ? { batch_id: Number(batchIdParam) } : {}
   );
   const [selected, setSelected] = useState<Set<number>>(new Set());
-  const { data, isLoading } = useReceipts(filters as ReceiptQueryParams);
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const { data, isLoading, isError, error, refetch } = useReceipts(filters as ReceiptQueryParams);
   const bulkDelete = useBulkDelete();
   const navigate = useNavigate();
   const { openConfirm } = useModal();
@@ -120,36 +124,6 @@ export default function ReceiptBrowser() {
     });
   };
 
-  const handleExport = async (type: 'excel' | 'pdf') => {
-    try {
-      const endpoint = type === 'excel' ? '/api/export/excel' : '/api/export/pdf';
-      const params: Record<string, unknown> = { ...filters };
-      if (type === 'pdf') {
-        params.report_type = filters.vendor ? 'vendor' : 'monthly';
-      }
-      
-      const response = await apiClient.get(endpoint, { 
-        params, 
-        responseType: 'blob' 
-      });
-      const url = window.URL.createObjectURL(new Blob([response.data]));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `receipts_export.${type === 'excel' ? 'xlsx' : 'pdf'}`);
-      document.body.appendChild(link);
-      link.click();
-      link.parentNode?.removeChild(link);
-    } catch {
-      openConfirm({
-        title: 'Export failed',
-        message: `Failed to export ${type}.`,
-        confirmText: 'Close',
-        cancelText: 'Close',
-        onConfirm: () => {},
-      });
-    }
-  };
-
   const FIELD_TO_COLUMN_MAP: Record<string, string> = {
     vendor_name: 'vendor',
     invoice_number: 'invoice_no',
@@ -183,15 +157,15 @@ export default function ReceiptBrowser() {
 
   const tableColumns = useMemo(() => {
     if (!fieldConfig?.active_fields) return DEFAULT_TABLE_COLUMNS;
-    
+
     // Dynamically derive visible table columns from OCR active fields (system settings credentials)
     const cols = fieldConfig.active_fields.map(f => FIELD_TO_COLUMN_MAP[f] || f);
-    
+
     // Always append 'status' at the end of the table if not present
     if (!cols.includes('status')) {
       cols.push('status');
     }
-    
+
     return cols;
   }, [fieldConfig?.active_fields]);
 
@@ -220,7 +194,14 @@ export default function ReceiptBrowser() {
       return { key: colKey, header: colKey.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()), sortable: true };
     });
 
-    return [checkboxCol, ...dynamicCols];
+    // Validation issues (duplicates, totals that don't add up, bad IFSC...).
+    const issuesCol = {
+      key: '_issues',
+      header: '',
+      render: (r: Receipt) => <IssueIcon issues={r.issues} />,
+    };
+
+    return [checkboxCol, issuesCol, ...dynamicCols];
   }, [tableColumns, selected]);
 
   const isBatchView = !!filters.batch_id;
@@ -254,24 +235,17 @@ export default function ReceiptBrowser() {
         </div>
       </div>
 
-      <FilterBar 
-        filters={filters} 
-        onChange={setFilters} 
+      <FilterBar
+        filters={filters}
+        onChange={setFilters}
         onClear={() => setFilters(batchIdParam ? { batch_id: Number(batchIdParam) } : {})}
       >
-        <button 
-          onClick={() => handleExport('excel')}
-          className="flex items-center space-x-2 text-sm bg-emerald-50 text-emerald-700 hover:bg-emerald-100 px-4 py-2 rounded-lg font-medium transition-colors border border-emerald-200"
+        <button
+          onClick={() => setIsExportModalOpen(true)}
+          className="flex items-center space-x-2 text-sm bg-[#1F4E79] text-white hover:bg-[#163b5c] px-4 py-2 rounded-lg font-bold transition-all shadow-sm hover:shadow-md hover:scale-[1.02] active:scale-[0.98] border border-transparent"
         >
-          <FileSpreadsheet size={16} />
-          <span>Export Excel</span>
-        </button>
-        <button 
-          onClick={() => handleExport('pdf')}
-          className="flex items-center space-x-2 text-sm bg-red-50 text-red-700 hover:bg-red-100 px-4 py-2 rounded-lg font-medium transition-colors border border-red-200"
-        >
-          <FileText size={16} />
-          <span>Export PDF</span>
+          <Download size={16} />
+          <span>Export</span>
         </button>
       </FilterBar>
 
@@ -299,15 +273,28 @@ export default function ReceiptBrowser() {
           )}
         </div>
         <div className="flex-1 overflow-auto rounded-xl">
-          <DataTable 
-            data={data?.receipts || []} 
-            columns={columns} 
-            onRowClick={(row) => navigate(`/receipts/${row.id}`)}
-            isLoading={isLoading}
-          />
+          {isError ? (
+            <QueryErrorBanner
+              title="Failed to load receipts"
+              error={error}
+              onRetry={() => void refetch()}
+            />
+          ) : (
+            <DataTable
+              data={data?.receipts || []}
+              columns={columns}
+              onRowClick={(row) => navigate(`/receipts/${row.id}`)}
+              isLoading={isLoading}
+            />
+          )}
         </div>
       </div>
       </div>
+      <ExportFlowModal
+        isOpen={isExportModalOpen}
+        onClose={() => setIsExportModalOpen(false)}
+        filters={filters}
+      />
     </div>
   );
 }

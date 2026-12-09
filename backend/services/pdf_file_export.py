@@ -8,18 +8,46 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import SimpleDocTemplate, Spacer, Paragraph, Table, TableStyle
 
+from config import EXPORTS_DIR
 
-def generate_pdf(path: str, receipts: List[object]):
+
+def resolve_safe_export_path(path: str) -> Path:
+    """Confine file-based PDF export paths strictly inside EXPORTS_DIR."""
+    raw = (path or "").strip()
+    if not raw or "\x00" in raw:
+        raise ValueError("Invalid export path")
+
+    exports_root = EXPORTS_DIR.resolve()
+    exports_root.mkdir(parents=True, exist_ok=True)
+
+    candidate = Path(raw)
+    if ".." in candidate.parts:
+        raise ValueError("Path traversal ('..') is not allowed in export path")
+
+    if not candidate.is_absolute():
+        candidate = exports_root / candidate
+
+    if not candidate.suffix:
+        candidate = candidate.with_suffix(".pdf")
+    elif candidate.suffix.lower() != ".pdf":
+        raise ValueError("Export file must use .pdf extension")
+
+    resolved = candidate.resolve()
+    if not resolved.is_relative_to(exports_root):
+        raise ValueError("Export path must stay inside the AuditArk exports folder")
+
+    parent_dir = resolved.parent
+    if not parent_dir.exists() or not parent_dir.is_dir():
+        raise ValueError("Invalid path")
+
+    return resolved
+
+
+def generate_pdf(path: str, receipts: List[object]) -> Path:
     if not receipts:
         raise ValueError("No data to export")
 
-    output_path = Path(path)
-    if not output_path.suffix:
-        output_path = output_path.with_suffix(".pdf")
-
-    parent_dir = output_path.parent
-    if not parent_dir.exists() or not parent_dir.is_dir():
-        raise ValueError("Invalid path")
+    output_path = resolve_safe_export_path(path)
 
     doc = SimpleDocTemplate(str(output_path), pagesize=A4)
     styles = getSampleStyleSheet()
@@ -59,3 +87,4 @@ def generate_pdf(path: str, receipts: List[object]):
     elements.append(Paragraph(f"Total Amount: ₹{total_amount:,.2f}", styles["Heading3"]))
 
     doc.build(elements)
+    return output_path

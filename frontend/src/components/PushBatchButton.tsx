@@ -36,6 +36,10 @@ export type ReceiptData = {
   billing_address?: string;
   shipping_address?: string;
   items_count?: string;
+  /** OCR certainty per field (0..1), kept so Review can highlight shaky fields. */
+  field_confidence?: Record<string, number> | null;
+  /** Raw text OCR read from the image, for full-text search. */
+  ocr_text?: string;
 };
 
 type PushBatchButtonProps = {
@@ -44,7 +48,8 @@ type PushBatchButtonProps = {
   receiptDataMap: Record<string, ReceiptData>;
   setActiveIndex: (index: number) => void;
   markFilesApproved: (ids: string[]) => void;
-  onPushSuccess?: () => void;
+  /** Files now in the database (duplicates that were skipped are not included). */
+  onPushSuccess?: (pushedIds: string[]) => void;
 };
 
 const toPayload = (data: ReceiptData) => {
@@ -80,6 +85,8 @@ const toPayload = (data: ReceiptData) => {
     po_number: data.po_number || '',
     place_of_supply: data.place_of_supply || '',
     confidence: data.confidence !== undefined ? data.confidence : null,
+    field_confidence: data.field_confidence ?? null,
+    ocr_text: data.ocr_text || null,
     extra_fields: Object.keys(extraFieldsObj).length > 0 ? JSON.stringify(extraFieldsObj) : null,
   };
 };
@@ -144,7 +151,10 @@ const PushBatchButton = ({
       if (result.duplicates.length > 0) {
         addToast(`${result.duplicates.length} duplicates skipped`, 'warning');
       }
-      onPushSuccess?.();
+      const skipped = new Set(
+        (result.duplicates as { file?: string }[]).map(d => d.file).filter(Boolean) as string[],
+      );
+      onPushSuccess?.(targetFiles.filter(f => !skipped.has(f.file.name)).map(f => f.id));
     } catch {
       addToast('Failed to push data', 'error');
     } finally {

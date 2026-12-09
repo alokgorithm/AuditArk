@@ -21,7 +21,7 @@ def check(label, resp):
 
 def main():
     print("=" * 60)
-    print("Receipt Processor Pro — API Test Suite")
+    print("AuditArk — API Test Suite")
     print("=" * 60)
 
     # 1. Health check

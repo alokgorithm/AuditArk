@@ -5,6 +5,9 @@ import { formatCurrency, formatDate } from '../utils/formatters';
 import { FileText, FileSpreadsheet } from 'lucide-react';
 import { apiClient } from '../api/client';
 import { useModal } from '../components/modal/useModal';
+import { useToast } from '../hooks/useToast';
+import { saveBytes } from '../utils/saveFile';
+import QueryErrorBanner from '../components/QueryErrorBanner';
 
 type ReportType = 'vendor' | 'monthly' | 'hostel' | 'yearly';
 
@@ -20,6 +23,7 @@ export default function Reports() {
 
   const { data: vendorsData } = useVendors();
   const { openConfirm } = useModal();
+  const { addToast } = useToast();
 
   const vendorReport = useVendorReport(reportType === 'vendor' ? vendor : undefined, month || undefined, year || undefined);
   const monthlyReport = useMonthlyReport(reportType === 'monthly' ? (month || undefined) : undefined, reportType === 'monthly' ? (year || undefined) : undefined);
@@ -35,6 +39,14 @@ export default function Reports() {
   };
 
   const currentLoading = vendorReport.isFetching || monthlyReport.isFetching || hostelReport.isFetching || yearlyReport.isFetching;
+  const activeReport =
+    reportType === 'vendor'
+      ? vendorReport
+      : reportType === 'monthly'
+        ? monthlyReport
+        : reportType === 'hostel'
+          ? hostelReport
+          : yearlyReport;
 
   const handleExport = async (format: 'pdf' | 'excel') => {
     if (!isFormValid()) {
@@ -47,27 +59,29 @@ export default function Reports() {
       });
       return;
     }
+    // Only the filters this report uses; the file is the same report shown on screen.
+    const params: Record<string, unknown> = { format };
+    if (reportType === 'vendor') params.vendor = vendor;
+    if (reportType === 'hostel') params.hostel_no = hostelNo;
+    if (month && reportType !== 'yearly') params.month = month;
+    if (year) params.year = year;
     try {
-      const endpoint = format === 'pdf' ? '/api/export/pdf' : '/api/export/excel';
-      const params: Record<string, unknown> = {};
-      if (format === 'pdf') params.report_type = reportType;
-      if (vendor) params.vendor = vendor;
-      if (month) params.month = month;
-      if (year) params.year = year;
-      if (hostelNo) params.hostel_no = hostelNo;
-
-      const response = await apiClient.get(endpoint, { params, responseType: 'blob' });
-      const url = window.URL.createObjectURL(new Blob([response.data]));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `${reportType}_report.${format === 'excel' ? 'xlsx' : 'pdf'}`);
-      document.body.appendChild(link);
-      link.click();
-      link.parentNode?.removeChild(link);
-    } catch {
+      const response = await apiClient.get(`/api/reports/${reportType}/export`, { params, responseType: 'arraybuffer' });
+      const disposition = String(response.headers['content-disposition'] || '');
+      const ext = format === 'excel' ? 'xlsx' : 'pdf';
+      const fileName = /filename="?([^";]+)"?/.exec(disposition)?.[1] || `${reportType}_report.${ext}`;
+      const saved = await saveBytes(new Uint8Array(response.data as ArrayBuffer), fileName, ext,
+        format === 'excel' ? 'Excel workbook' : 'PDF document');
+      if (saved) addToast(`Saved ${saved.split(/[\\/]/).pop()}`, 'success');
+    } catch (err) {
+      let detail = '';
+      const data = (err as { response?: { data?: ArrayBuffer } }).response?.data;
+      if (data instanceof ArrayBuffer) {
+        try { detail = JSON.parse(new TextDecoder().decode(data)).detail || ''; } catch { /* not JSON */ }
+      }
       openConfirm({
         title: 'Export failed',
-        message: `Export failed for ${format}.`,
+        message: detail || `Could not create the ${format === 'excel' ? 'Excel' : 'PDF'} file.`,
         confirmText: 'Close',
         cancelText: 'Close',
         onConfirm: () => {},
@@ -144,6 +158,12 @@ export default function Reports() {
           <div className="flex justify-center items-center h-48 text-slate-400 font-medium border-2 border-dashed border-slate-200 rounded-xl p-8">
             Fill all required fields to preview the report.
           </div>
+        ) : activeReport.isError ? (
+          <QueryErrorBanner
+            title="Failed to load report data"
+            error={activeReport.error}
+            onRetry={() => void activeReport.refetch()}
+          />
         ) : (
           <>
             {/* VENDOR REPORT */}

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { save } from '@tauri-apps/plugin-dialog';
 import { exists, writeFile } from '@tauri-apps/plugin-fs';
-import { apiClient } from '../api/client';
+import { apiClient, API_BASE, authHeaders } from '../api/client';
 import type { ReceiptFile } from '../hooks/useFileUpload';
 import { useExportSettings } from '../hooks/useExportSettings';
 import type { ReceiptData } from './PushBatchButton';
@@ -32,8 +32,8 @@ export async function exportData(batchId: number, data: ReceiptData[]) {
     throw new Error('No data to export');
   }
 
-  const response = await apiClient.get('/api/export/excel', {
-    params: { batch_id: batchId },
+  // The drafts as they are on screen: nothing has to be pushed to the database first.
+  const response = await apiClient.post('/api/export/drafts/excel', { batch_id: batchId, rows: data }, {
     responseType: 'arraybuffer',
     timeout: 30000,
   });
@@ -42,9 +42,9 @@ export async function exportData(batchId: number, data: ReceiptData[]) {
 }
 
 export async function exportPdfData(path: string, data: ReceiptData[]) {
-  const response = await fetch('http://127.0.0.1:8741/api/export/pdf', {
+  const response = await fetch(`${API_BASE}/api/export/pdf`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify({ path, data }),
   });
 
@@ -89,14 +89,24 @@ const ExportButton = ({ batchId, files, receiptDataMap }: ExportButtonProps) => 
     return selected;
   };
 
-  const executeExport = async (targetPath: string, data: ReceiptData[]) => {
+  const executeExport = async (targetPath: string | null, data: ReceiptData[]) => {
     setIsExporting(true);
     try {
       const bytes = await exportData(batchId, data);
-      await writeFile(targetPath, bytes);
+      if (targetPath) {
+        await writeFile(targetPath, bytes);
+      } else {
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob([bytes.slice()]));
+        link.download = `batch_${batchId}_export.xlsx`;
+        link.click();
+        URL.revokeObjectURL(link.href);
+      }
       addToast('File saved successfully', 'success');
-    } catch {
-      showError('Export failed');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+      console.error('Export failed:', err);
+      showError(msg ? `Export failed: ${msg}` : 'Export failed');
     } finally {
       setIsExporting(false);
     }
@@ -107,14 +117,32 @@ const ExportButton = ({ batchId, files, receiptDataMap }: ExportButtonProps) => 
     const data = buildDataFromFiles(sourceFiles, receiptDataMap);
 
     if (data.length === 0) {
-      showError(mode === 'approved' ? 'No approved receipts to export' : 'Export failed');
+      showError(mode === 'approved' ? 'No approved receipts to export' : 'No receipts to export');
       return;
     }
 
-    const filePath = await resolvePath();
+    if (!('__TAURI_INTERNALS__' in window)) {
+      await executeExport(null, data);
+      return;
+    }
+
+    let filePath = await resolvePath();
     if (!filePath) return;
 
-    const fileExists = await exists(filePath);
+    let fileExists = false;
+    try {
+      fileExists = await exists(filePath);
+    } catch {
+      // A saved defaultPath from a prior session is not in Tauri's runtime fs scope until chosen via save().
+      filePath = await save({
+        title: 'Save Excel Export',
+        defaultPath: filePath,
+        filters: [{ name: 'Excel', extensions: ['xlsx'] }],
+      });
+      if (!filePath) return;
+      fileExists = false;
+    }
+
     if (fileExists) {
       addToast('File exists. Confirm overwrite to continue.', 'warning');
       openConfirm({

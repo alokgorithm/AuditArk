@@ -51,6 +51,12 @@ def query_receipts(
     results = []
     for r in rows:
         res = dict(r)
+        if res.get("field_confidence"):
+            try:
+                res["field_confidence"] = json.loads(res["field_confidence"])
+            except (ValueError, TypeError):
+                res["field_confidence"] = None
+        res.pop("ocr_text", None)  # large; fetched on the detail view / search only
         extra_dict = {}
         if res.get("extra_fields"):
             try:

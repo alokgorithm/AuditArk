@@ -1,27 +1,37 @@
 """Initialize the database by running schema.sql + migrations."""
 
+import re
 import json
 from pathlib import Path
-from database.connection import get_db
+from database.connection import get_db, migrate_legacy_db
 
 SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
 
 
 def init_db():
     """Create all tables and indexes if they don't exist, then run migrations."""
+    migrate_legacy_db()
     schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
 
     with get_db() as conn:
         # Run migrations FIRST to add missing columns before schema.sql
         # tries to create indexes on them
         _run_migrations(conn)
+        _v22_migrations(conn)
 
         # Now run schema.sql — CREATE TABLE IF NOT EXISTS is safe,
         # and CREATE INDEX IF NOT EXISTS now works because columns exist
         conn.executescript(schema_sql)
+        _sync_fts(conn)
+        _repair_dates(conn)
 
         # Seed default settings if not present
         _seed_default_settings(conn)
+
+        # Seed system templates if not present
+        _seed_system_templates(conn)
+        _upgrade_system_templates(conn)
+        _seed_voucher_template(conn)
 
     print("Database initialized.")
 
@@ -58,7 +68,6 @@ def _seed_default_settings(conn):
             "INSERT INTO user_settings (key, value) VALUES (?, ?)",
             ("field_config", json.dumps(default_config)),
         )
-        conn.commit()
         print("  Seeded default field configuration.")
 
 
@@ -195,6 +204,10 @@ def _run_migrations(conn):
             col_names = [c[1] for c in col_info]
             col_list = ", ".join(col_names)
 
+            # PRAGMA foreign_keys is a no-op inside a transaction, and the
+            # ALTERs above have opened one. Commit first, or DROP TABLE below
+            # fails because receipt_edits references receipts.
+            conn.commit()
             conn.execute("PRAGMA foreign_keys=OFF")
             conn.execute(f"""
                 CREATE TABLE receipts_new (
@@ -245,6 +258,7 @@ def _run_migrations(conn):
             conn.execute("CREATE INDEX IF NOT EXISTS idx_receipts_batch ON receipts(batch_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_receipts_hash ON receipts(image_hash)")
 
+            conn.commit()
             conn.execute("PRAGMA foreign_keys=ON")
             print("  Migration: receipts.batch_id is now nullable with ON DELETE SET NULL")
 
@@ -255,4 +269,250 @@ def _run_migrations(conn):
         if cursor.rowcount > 0:
             print(f"  Migration: cleared {cursor.rowcount} corrupt empty-bytes image hashes")
 
-    conn.commit()
+    # --- export_templates table migrations for logo layouts and double page ---
+    templates_exists = conn.execute(
+        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='export_templates'"
+    ).fetchone()[0]
+
+    if templates_exists:
+        tpl_cols = {row[1] for row in conn.execute("PRAGMA table_info(export_templates)").fetchall()}
+        if "logo_layout" not in tpl_cols:
+            conn.execute("ALTER TABLE export_templates ADD COLUMN logo_layout TEXT DEFAULT 'stacked'")
+            print("  Migration: added 'logo_layout' column to export_templates")
+        if "logo_width" not in tpl_cols:
+            conn.execute("ALTER TABLE export_templates ADD COLUMN logo_width INTEGER DEFAULT 80")
+            print("  Migration: added 'logo_width' column to export_templates")
+        if "is_double_page" not in tpl_cols:
+            conn.execute("ALTER TABLE export_templates ADD COLUMN is_double_page INTEGER DEFAULT 0")
+            print("  Migration: added 'is_double_page' column to export_templates")
+        if "layout" not in tpl_cols:
+            conn.execute("ALTER TABLE export_templates ADD COLUMN layout TEXT DEFAULT 'table'")
+            print("  Migration: added 'layout' column to export_templates")
+        if "voucher_json" not in tpl_cols:
+            conn.execute("ALTER TABLE export_templates ADD COLUMN voucher_json TEXT")
+            print("  Migration: added 'voucher_json' column to export_templates")
+        if "category" not in tpl_cols:
+            conn.execute("ALTER TABLE export_templates ADD COLUMN category TEXT DEFAULT 'statements'")
+            conn.execute("UPDATE export_templates SET category = 'vouchers' WHERE layout = 'voucher'")
+            print("  Migration: added 'category' column to export_templates")
+        if "source_file" not in tpl_cols:
+            conn.execute("ALTER TABLE export_templates ADD COLUMN source_file TEXT")
+            print("  Migration: added 'source_file' column to export_templates")
+
+
+# Columns added in 2.2. Tables that don't exist yet get them from schema.sql.
+_V22_COLUMNS = {
+    "receipts": {"field_confidence": "TEXT", "ocr_text": "TEXT", "paid_at": "TEXT", "reviewed_by": "TEXT"},
+    "staging_receipts": {"field_confidence": "TEXT", "ocr_text": "TEXT", "image_hash": "TEXT"},
+    "ocr_jobs": {"draft_id": "INTEGER"},
+    "vendors": {"default_category": "TEXT", "default_hostel_no": "INTEGER"},
+}
+
+
+def _v22_migrations(conn):
+    for table, cols in _V22_COLUMNS.items():
+        exists = conn.execute(
+            "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", (table,)
+        ).fetchone()[0]
+        if not exists:
+            continue
+        have = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        for col, col_type in cols.items():
+            if col not in have:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {col_type}")
+                print(f"  Migration: added '{col}' column to {table}")
+
+
+_ISO_GLOB = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]"
+
+
+def _repair_dates(conn):
+    """Convert dates saved as raw OCR text ("12/29/2023", "21-Dec-20") to YYYY-MM-DD.
+
+    2.2.0's background queue stored them unconverted. Only rows that read
+    clearly are changed; locked receipts are left exactly as they are.
+    """
+    from services import audit_service
+    from services.dates import month_first_for, normalize_date
+
+    rows = conn.execute(
+        f"""SELECT id, date, due_date, currency FROM receipts
+            WHERE COALESCE(status, '') != 'locked'
+              AND ((date IS NOT NULL AND date != '' AND date NOT GLOB '{_ISO_GLOB}')
+                OR (due_date IS NOT NULL AND due_date != '' AND due_date NOT GLOB '{_ISO_GLOB}'))"""
+    ).fetchall()
+    fixed = 0
+    for r in rows:
+        changes = {}
+        for col in ("date", "due_date"):
+            raw = r[col]
+            if raw and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+                iso = normalize_date(raw, month_first_for(r["currency"]))
+                if iso:
+                    changes[col] = [raw, iso]
+        if changes:
+            sets = ", ".join(f"{c} = ?" for c in changes)
+            conn.execute(f"UPDATE receipts SET {sets} WHERE id = ?", [v[1] for v in changes.values()] + [r["id"]])
+            audit_service.log(conn, "edit", "receipt", r["id"], {"changes": changes, "reason": "date format repair"},
+                              username="system")
+            fixed += 1
+    if fixed:
+        print(f"  Repaired the date format on {fixed} receipt(s)")
+
+
+def _sync_fts(conn):
+    """(Re)build the search index when it is out of step with receipts.
+
+    Happens on first run after upgrading, and after a migration that rebuilt
+    the receipts table (which drops its triggers).
+    """
+    indexed = conn.execute("SELECT count(*) FROM receipts_fts_docsize").fetchone()[0]
+    total = conn.execute("SELECT count(*) FROM receipts").fetchone()[0]
+    if indexed != total:
+        conn.execute("INSERT INTO receipts_fts(receipts_fts) VALUES('rebuild')")
+        print(f"  Search index rebuilt for {total} receipts")
+
+
+def _upgrade_system_templates(conn):
+    """Rewrite built-in templates to the current definitions, once per version.
+
+    Rows are updated in place (by id) rather than deleted, because export
+    history references them. If a built-in template was the default (or none
+    was), the first new built-in becomes the default; a user's own default is kept.
+    """
+    from database.seed_templates import SYSTEM_TEMPLATES, SYSTEM_TEMPLATES_VERSION
+    from services.template_service import create_template
+
+    row = conn.execute("SELECT value FROM user_settings WHERE key = 'system_templates_version'").fetchone()
+    if row and int(row[0]) >= SYSTEM_TEMPLATES_VERSION:
+        return
+
+    if not row or int(row[0]) < 4:
+        # Before v4 the PDF renderer picked the two-page layout from words in the
+        # template NAME ("ledger", "voucher", "double-page"). It now uses the
+        # is_double_page setting only, so turn that on for user templates that
+        # relied on their name — they keep printing exactly as before.
+        conn.execute(
+            "UPDATE export_templates SET is_double_page = 1 "
+            "WHERE is_system = 0 AND COALESCE(layout, 'table') = 'table' AND COALESCE(is_double_page, 0) = 0 "
+            "AND (LOWER(template_name) LIKE '%ledger%' OR LOWER(template_name) LIKE '%voucher%' "
+            "OR LOWER(template_name) LIKE '%double-page%')"
+        )
+
+    existing = [r[0] for r in conn.execute("SELECT id FROM export_templates WHERE is_system = 1 ORDER BY id")]
+    default_row = conn.execute("SELECT is_system FROM export_templates WHERE is_default = 1").fetchone()
+    reset_default = default_row is None or default_row[0] == 1
+
+    ids = []
+    for i, tpl in enumerate(SYSTEM_TEMPLATES):
+        values = {k: v for k, v in tpl.items() if k != "is_default"}
+        if i < len(existing) and values.get("layout") == "voucher":
+            values["voucher_json"] = _keep_voucher_counter(conn, existing[i], values["voucher_json"])
+        if i < len(existing):
+            cols = ", ".join(f"{k} = ?" for k in values)
+            conn.execute(f"UPDATE export_templates SET {cols}, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                         (*values.values(), existing[i]))
+            ids.append(existing[i])
+        else:
+            ids.append(create_template(conn, {**values, "is_default": 0})["id"])
+    # Any older built-ins beyond the new set become ordinary (editable, deletable) templates.
+    for extra in existing[len(SYSTEM_TEMPLATES):]:
+        conn.execute("UPDATE export_templates SET is_system = 0 WHERE id = ?", (extra,))
+
+    if reset_default and ids:
+        conn.execute("UPDATE export_templates SET is_default = 0")
+        conn.execute("UPDATE export_templates SET is_default = 1 WHERE id = ?", (ids[0],))
+
+    conn.execute(
+        "INSERT INTO user_settings (key, value) VALUES ('system_templates_version', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (str(SYSTEM_TEMPLATES_VERSION),),
+    )
+    print(f"  Upgraded built-in export templates to version {SYSTEM_TEMPLATES_VERSION}")
+
+
+def _keep_voucher_counter(conn, template_id: int, new_json: str) -> str:
+    """Carry an existing voucher counter over when a built-in voucher is upgraded."""
+    row = conn.execute("SELECT voucher_json FROM export_templates WHERE id = ?", (template_id,)).fetchone()
+    try:
+        old_next = json.loads(row[0] or "{}").get("numbering", {}).get("next") if row else None
+    except (TypeError, ValueError):
+        old_next = None
+    if not old_next:
+        return new_json
+    data = json.loads(new_json)
+    data.setdefault("numbering", {})["next"] = old_next
+    return json.dumps(data)
+
+
+def _seed_voucher_template(conn):
+    """Add the purchase-voucher format once (also to existing databases).
+
+    Tracked by a settings flag rather than by name, so a user who deletes or
+    renames it doesn't get it back on the next start.
+    """
+    if conn.execute("SELECT 1 FROM user_settings WHERE key = 'seeded_voucher_template'").fetchone():
+        return
+    from database.seed_templates import VOUCHER_TEMPLATE
+    from services.template_service import create_template
+    create_template(conn, dict(VOUCHER_TEMPLATE))
+    conn.execute("INSERT INTO user_settings (key, value) VALUES ('seeded_voucher_template', '1')")
+
+
+def _seed_system_templates(conn):
+    """Insert default system templates if not already set."""
+    row = conn.execute("SELECT count(*) FROM export_templates").fetchone()
+    if row and row[0] == 0:
+        from database.seed_templates import SYSTEM_TEMPLATES
+        for tpl in SYSTEM_TEMPLATES:
+            conn.execute(
+                """
+                INSERT INTO export_templates (
+                    template_name, template_type, logo_path, logo_position,
+                    header_text, sub_header, header_alignment, header_height, header_show_line,
+                    watermark_type, watermark_text, watermark_image_path, watermark_opacity, watermark_rotation,
+                    certification_text, certification_position,
+                    footer_text, footer_page_numbers, footer_alignment, footer_height,
+                    table_columns_json, show_row_numbers, signatures_json,
+                    primary_color, font_family, font_size, is_default, is_system,
+                    logo_layout, logo_width, is_double_page
+                ) VALUES (
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                )
+                """,
+                (
+                    tpl["template_name"],
+                    tpl["template_type"],
+                    tpl["logo_path"],
+                    tpl["logo_position"],
+                    tpl["header_text"],
+                    tpl["sub_header"],
+                    tpl["header_alignment"],
+                    tpl["header_height"],
+                    tpl["header_show_line"],
+                    tpl["watermark_type"],
+                    tpl["watermark_text"],
+                    tpl["watermark_image_path"],
+                    tpl["watermark_opacity"],
+                    tpl["watermark_rotation"],
+                    tpl["certification_text"],
+                    tpl["certification_position"],
+                    tpl["footer_text"],
+                    tpl["footer_page_numbers"],
+                    tpl["footer_alignment"],
+                    tpl["footer_height"],
+                    tpl["table_columns_json"],
+                    tpl["show_row_numbers"],
+                    tpl["signatures_json"],
+                    tpl["primary_color"],
+                    tpl["font_family"],
+                    tpl["font_size"],
+                    tpl["is_default"],
+                    tpl["is_system"],
+                    tpl.get("logo_layout", "stacked"),
+                    tpl.get("logo_width", 80),
+                    tpl.get("is_double_page", 0)
+                )
+            )
+        print("  Seeded default system templates.")
+

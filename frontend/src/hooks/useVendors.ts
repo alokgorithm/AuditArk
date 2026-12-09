@@ -8,6 +8,8 @@ export type VendorPayload = {
   ifsc?: string;
   bank_name?: string;
   default_amount?: number;
+  default_category?: string | null;
+  default_hostel_no?: number | null;
   remarks?: string;
 };
 

@@ -1,144 +1,89 @@
-"""OCR scanning endpoint — accepts a single image, returns extracted fields."""
+"""OCR scanning endpoint — accepts a single image or PDF, returns extracted fields."""
 
+import base64
+import io
 import re
-import shutil
 import tempfile
 from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, File, UploadFile, HTTPException
+from fastapi.concurrency import run_in_threadpool
 
-from services.ocr_service import process_receipt_image
-from database.connection import get_db
-from services.settings_service import get_field_config
+from config import IMAGE_EXTENSIONS
+from services.dates import month_first_for, normalize_date
+from services.ocr_service import process_receipt_image, process_receipt_pdf
+from services.pdf_service import PdfError
+from services.upload_service import MAX_UPLOAD_IMAGE_BYTES, read_upload_limited
 
 router = APIRouter(prefix="/api/ocr", tags=["ocr"])
 
 
-def _normalize_date_for_input(raw_date: str) -> str:
-    """Normalize OCR date text to YYYY-MM-DD for HTML date input fields.
+def _normalize_date_for_input(raw_date: str, currency: str | None = None) -> str:
+    """YYYY-MM-DD for the date input, or "" if OCR's text isn't a clear date."""
+    return normalize_date(raw_date, month_first_for(currency))
 
-    Handles a wide variety of OCR output formats including:
-    - DD/MM/YYYY, DD-MM-YYYY, DD.MM.YYYY (and 2-digit year variants)
-    - DD MMM YYYY, DD-MMM-YYYY, DD/MMM/YYYY (month abbreviations)
-    - MMM DD, YYYY (US format with month names)
-    - YYYY-MM-DD (ISO format)
-    - Extra whitespace, commas, and OCR noise
-    """
-    if not raw_date:
-        return ""
 
-    # Clean up OCR noise: collapse whitespace, strip commas between day and year
-    text = str(raw_date).strip()
-    # Remove stray commas inside date (e.g. "May 21, 2026" → "May 21 2026")
-    text = text.replace(",", " ")
-    # Collapse multiple spaces
-    text = " ".join(text.split())
-    if not text:
-        return ""
+MAX_PDF_BYTES = 25 * 1024 * 1024
+IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/bmp", "image/tiff"}
 
-    # Already in ISO format
-    try:
-        return datetime.strptime(text, "%Y-%m-%d").strftime("%Y-%m-%d")
-    except ValueError:
-        pass
 
-    candidates = [
-        # DD/MM/YYYY family
-        "%d/%m/%Y", "%d/%m/%y",
-        "%d-%m-%Y", "%d-%m-%y",
-        "%d.%m.%Y", "%d.%m.%y",
-
-        # DD MMM YYYY family (month abbreviations)
-        "%d %b %Y", "%d %B %Y",
-        "%d %b %y", "%d %B %y",
-        "%d-%b-%Y", "%d-%b-%y",
-        "%d/%b/%Y", "%d/%b/%y",
-        "%d.%b.%Y", "%d.%b.%y",
-
-        # MMM DD YYYY family (US-style with month name first)
-        "%b %d %Y", "%B %d %Y",
-        "%b %d %y", "%B %d %y",
-        "%b-%d-%Y", "%b-%d-%y",
-
-        # YYYY-MM-DD / YYYY/MM/DD (ISO variants)
-        "%Y/%m/%d", "%Y.%m.%d",
-
-        # MM/DD/YYYY (US numeric — tried last to avoid DD/MM ambiguity)
-        "%m/%d/%Y", "%m/%d/%y",
-        "%m-%d-%Y", "%m-%d-%y",
-
-        # DD MM YYYY (space-separated, common OCR output)
-        "%d %m %Y", "%d %m %y",
-    ]
-
-    for fmt in candidates:
-        try:
-            parsed = datetime.strptime(text, fmt)
-            # Sanity check: reject dates with year < 1990 or > 2100
-            if 1990 <= parsed.year <= 2100:
-                return parsed.strftime("%Y-%m-%d")
-        except ValueError:
-            continue
-
-    # Last resort: try regex to extract a date-like substring from noisy text
-    # e.g. "Invoice Date: 21/05/2026 some other text"
-    date_match = re.search(r"(\d{1,2})\s*[/.\-]\s*(\d{1,2})\s*[/.\-]\s*(\d{2,4})", text)
-    if date_match:
-        d, m, y = date_match.group(1), date_match.group(2), date_match.group(3)
-        try:
-            if len(y) == 2:
-                y = "20" + y
-            parsed = datetime(int(y), int(m), int(d))
-            if 1990 <= parsed.year <= 2100:
-                return parsed.strftime("%Y-%m-%d")
-        except (ValueError, TypeError):
-            # Try swapped DD/MM
-            try:
-                parsed = datetime(int(y), int(d), int(m))
-                if 1990 <= parsed.year <= 2100:
-                    return parsed.strftime("%Y-%m-%d")
-            except (ValueError, TypeError):
-                pass
-
-    # If we cannot confidently parse it, keep it blank instead of showing an invalid date.
-    return ""
+def _is_pdf(file: UploadFile) -> bool:
+    return file.content_type == "application/pdf" or (file.filename or "").lower().endswith(".pdf")
 
 
 @router.post("/scan")
 async def scan_receipt(file: UploadFile = File(...)):
-    """Run OCR on a single uploaded image and return extracted fields.
+    """Run OCR on a single uploaded image or PDF and return extracted fields.
 
     This is used by the staging preview UI to auto-fill receipt data
-    without persisting the image to the database.
+    without persisting the image to the database. For a PDF the response
+    also carries `preview_png` (base64): the rendered pages, which the UI
+    stores in place of the PDF so the rest of the pipeline stays image-based.
     """
-    allowed = {"image/jpeg", "image/png", "image/webp", "image/bmp", "image/tiff"}
-    if file.content_type not in allowed:
+    is_pdf = _is_pdf(file)
+    if not is_pdf and file.content_type not in IMAGE_TYPES:
         raise HTTPException(status_code=400, detail=f"Unsupported file type: {file.content_type}")
 
-    # Read active fields from settings
-    with get_db() as conn:
-        field_config = get_field_config(conn)
-    active_fields = field_config.get("active_fields", None)
+    extra = {}
+    if is_pdf:
+        data = await read_upload_limited(file, MAX_PDF_BYTES, "PDF")
+        try:
+            # OCR is blocking: run it off the event loop so other requests keep working.
+            fields, preview_png, source = await run_in_threadpool(process_receipt_pdf, data)
+        except PdfError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"PDF processing failed: {str(e)}")
+        extra = {"source": source, "preview_png": base64.b64encode(preview_png).decode("ascii")}
+    else:
+        img_data = await read_upload_limited(file, MAX_UPLOAD_IMAGE_BYTES, "Image")
+        try:
+            from PIL import Image
+            with Image.open(io.BytesIO(img_data)) as img:
+                img.verify()
+        except Exception:
+            raise HTTPException(status_code=400, detail="Uploaded file is not a valid image")
 
-    # Write to a temp file for the OCR engine (needs a file path)
-    suffix = Path(file.filename or "img.jpg").suffix or ".jpg"
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        shutil.copyfileobj(file.file, tmp)
-        tmp_path = tmp.name
+        raw_suffix = Path(file.filename or "img.jpg").suffix.lower()
+        suffix = raw_suffix if raw_suffix in IMAGE_EXTENSIONS else ".jpg"
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            tmp.write(img_data)
+            tmp_path = tmp.name
 
-    try:
-        fields = process_receipt_image(tmp_path, fields=active_fields)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"OCR failed: {str(e)}")
-    finally:
-        Path(tmp_path).unlink(missing_ok=True)
+        try:
+            fields = await run_in_threadpool(process_receipt_image, tmp_path)
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"OCR failed: {str(e)}")
+        finally:
+            Path(tmp_path).unlink(missing_ok=True)
+        extra = {"source": "image"}
 
     # Build category remark
     category = fields.get("category")
     remarks = f"[Auto] {category}" if category else ""
-    normalized_date = _normalize_date_for_input(fields.get("date") or "")
-    normalized_due_date = _normalize_date_for_input(fields.get("due_date") or "")
+    normalized_date = _normalize_date_for_input(fields.get("date") or "", fields.get("currency"))
+    normalized_due_date = _normalize_date_for_input(fields.get("due_date") or "", fields.get("currency"))
 
     result = {
         "vendor": fields.get("vendor_name") or "",
@@ -174,6 +119,10 @@ async def scan_receipt(file: UploadFile = File(...)):
         "billing_address": fields.get("billing_address") or "",
         "shipping_address": fields.get("shipping_address") or "",
         "items_count": str(fields.get("items_count")) if fields.get("items_count") is not None else "",
+        # How sure OCR was per field (0..1), and the raw text for search.
+        "field_confidence": fields.get("field_confidence") or {},
+        "ocr_text": fields.get("ocr_text") or "",
+        **extra,
     }
 
     return result

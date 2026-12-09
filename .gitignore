@@ -39,6 +39,7 @@ Thumbs.db
 # Docs & AI Artifacts (DO NOT COMMIT)
 *.docx
 *.txt
+!requirements*.txt
 FRONTEND_PROMPT.md
 .claude/
 Rapidocrv2.py
@@ -54,4 +55,8 @@ scratch/
 
 # Presentations and generation scripts
 *.pptx
-generate_ppt.py
+generate_ppt.py
+# License signing keys must never be committed
+*.pem
+release/
+*.key
