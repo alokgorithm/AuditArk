@@ -32,8 +32,8 @@ export async function exportData(batchId: number, data: ReceiptData[]) {
     throw new Error('No data to export');
   }
 
-  const response = await apiClient.get('/api/export/excel', {
-    params: { batch_id: batchId },
+  // The drafts as they are on screen: nothing has to be pushed to the database first.
+  const response = await apiClient.post('/api/export/drafts/excel', { batch_id: batchId, rows: data }, {
     responseType: 'arraybuffer',
     timeout: 30000,
   });

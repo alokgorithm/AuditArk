@@ -63,6 +63,7 @@ async def save_drafts(
     batch_id: int,
     metadata: str = Form(...),
     files: list[UploadFile] = File(default=[]),
+    adopted_ids: str = Form("[]"),
 ):
     """Save/upsert draft receipts for a batch.
 
@@ -72,6 +73,10 @@ async def save_drafts(
 
     `files` are the images, matched by filename to the metadata entries.
     Images are saved to DATA_DIR/staging/{batch_id}/.
+
+    Drafts the background queue added (status 'new') survive a save unless the
+    screen already holds them, listed in `adopted_ids`; otherwise a save made
+    while the queue is still reading would drop its newest results.
     """
     _check_columns_once()
 
@@ -91,10 +96,21 @@ async def save_drafts(
     batch_dir = STAGING_DIR / str(batch_id)
     batch_dir.mkdir(parents=True, exist_ok=True)
 
+    try:
+        adopted = [int(i) for i in json.loads(adopted_ids or "[]")]
+    except (ValueError, TypeError):
+        adopted = []
+
     saved = 0
     with get_db() as conn:
-        # Clear existing drafts for this batch, then re-insert
-        conn.execute("DELETE FROM staging_receipts WHERE batch_id = ?", (batch_id,))
+        hashes = {r["image_path"]: r["image_hash"] for r in conn.execute(
+            "SELECT image_path, image_hash FROM staging_receipts WHERE batch_id = ? AND image_hash IS NOT NULL",
+            (batch_id,))}
+        # Replace this screen's drafts; keep queue results it hasn't loaded yet.
+        marks = ",".join("?" * len(adopted)) or "NULL"
+        conn.execute(
+            f"DELETE FROM staging_receipts WHERE batch_id = ? AND (status != 'new' OR id IN ({marks}))",
+            [batch_id, *adopted])
 
         for entry in entries:
             filename = entry.get("filename", "")
@@ -152,9 +168,9 @@ async def save_drafts(
                     hostel_no, account_no, ifsc, remarks, status, image_path,
                     gstin, pan, currency, payment_method, due_date, discount,
                     po_number, place_of_supply, extra_fields, confidence,
-                    field_confidence, ocr_text)
+                    field_confidence, ocr_text, image_hash)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?,
-                           ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                           ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     batch_id,
                     entry.get("vendor", ""),
@@ -180,6 +196,7 @@ async def save_drafts(
                     safe_float(entry.get("confidence")),
                     _json_dict_or_none(entry.get("field_confidence")),
                     entry.get("ocr_text") or None,
+                    hashes.get(image_path),
                 ),
             )
             saved += 1

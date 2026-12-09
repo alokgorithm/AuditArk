@@ -18,6 +18,7 @@ import { useToast } from '../hooks/useToast';
 import { API_BASE, apiClient, withToken } from '../api/client';
 import { saveBytes } from '../utils/saveFile';
 import QueryErrorBanner from '../components/QueryErrorBanner';
+import OutputTabs from '../components/OutputTabs';
 
 type CategoryFilter = 'all' | TemplateCategory;
 
@@ -127,6 +128,7 @@ export default function TemplateManager() {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-5 p-6 overflow-y-auto">
+      <OutputTabs />
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
         <div>

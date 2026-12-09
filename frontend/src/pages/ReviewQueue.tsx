@@ -19,7 +19,7 @@ const FIELD_LABEL: Record<string, string> = {
 type Filter = 'all' | 'errors' | 'low';
 
 /** Receipts waiting for a person: problems and shaky OCR first. */
-export default function ReviewQueue() {
+export default function ReviewQueue({ embedded = false }: { embedded?: boolean }) {
   const [params, setParams] = useSearchParams();
   const batchId = params.get('batch_id') ? Number(params.get('batch_id')) : undefined;
   const { data, isLoading, isError, error, refetch } = useReviewQueue(batchId);
@@ -53,16 +53,20 @@ export default function ReviewQueue() {
   });
 
   return (
-    <div className="p-8 space-y-5 overflow-auto">
+    <div className={embedded ? 'space-y-5' : 'p-8 space-y-5 overflow-auto'}>
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
+        <div className={embedded ? 'hidden' : ''}>
           <h1 className="text-2xl font-bold text-primary flex items-center gap-2"><ClipboardCheck className="w-6 h-6" />Review</h1>
           <p className="text-sm text-slate-500 mt-1">
             Receipts read by OCR but not yet checked. Highlighted fields are the ones OCR was unsure about.
             Receipts go <b>extracted → reviewed → locked</b>; locked receipts can't be edited.
           </p>
         </div>
-        <select value={batchId ?? ''} onChange={(e) => setParams(e.target.value ? { batch_id: e.target.value } : {})}
+        <select value={batchId ?? ''} onChange={(e) => setParams((p) => {
+          const n = new URLSearchParams(p);
+          if (e.target.value) n.set('batch_id', e.target.value); else n.delete('batch_id');
+          return n;
+        })}
           className="border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white">
           <option value="">All batches</option>
           {batches?.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}

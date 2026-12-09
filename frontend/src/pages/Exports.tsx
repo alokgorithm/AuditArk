@@ -9,6 +9,7 @@ import { formatCurrency } from '../utils/formatters';
 import ExportFlowModal from '../components/ExportFlowModal';
 import QueryErrorBanner from '../components/QueryErrorBanner';
 import AccountingExportPanel from '../components/AccountingExportPanel';
+import OutputTabs from '../components/OutputTabs';
 
 /**
  * Exports = turn the bills you pick into a file (PDF, Excel, CSV, voucher,
@@ -24,6 +25,7 @@ export default function Exports() {
 
   return (
     <div className="p-8 h-full flex flex-col space-y-6 overflow-auto">
+      <OutputTabs />
       <div>
         <h1 className="text-2xl font-bold text-primary">Exports</h1>
         <p className="text-sm text-slate-500 mt-1">

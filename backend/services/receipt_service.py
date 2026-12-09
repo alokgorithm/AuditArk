@@ -8,6 +8,8 @@ import re
 import sqlite3
 from datetime import datetime
 
+from services.dates import month_first_for, normalize_date
+
 from services.vendor_service import normalize_vendor
 from services import audit_service, vendor_defaults
 
@@ -55,18 +57,10 @@ EXTRA_FIELDS = {
 }
 
 
-def _parse_ocr_date(raw_date: str | None) -> str | None:
-    if not raw_date:
-        return None
-    raw_date = raw_date.strip()
-    for fmt in ("%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y", "%d/%m/%y", "%d-%m-%y", "%d.%m.%y"):
-        try:
-            return datetime.strptime(raw_date, fmt).strftime("%Y-%m-%d")
-        except ValueError:
-            continue
-    if re.match(r"^\d{4}-\d{2}-\d{2}$", raw_date):
-        return raw_date
-    return raw_date
+def _parse_ocr_date(raw_date: str | None, currency: str | None = None) -> str | None:
+    """YYYY-MM-DD, or None when OCR's text isn't a date we can be sure of
+    (the raw text stays in ocr_text, and Review flags the missing date)."""
+    return normalize_date(raw_date, month_first_for(currency)) or None
 
 
 def _safe_float(val) -> float | None:
@@ -171,7 +165,7 @@ def insert_receipt(conn: sqlite3.Connection, data: dict) -> int:
             data["batch_id"],
             data.get("vendor"),
             normalized,
-            _parse_ocr_date(data.get("date")),
+            _parse_ocr_date(data.get("date"), data.get("currency")),
             data.get("invoice_no"),
             _safe_float(data.get("amount")),
             _safe_float(data.get("tax")),
@@ -189,7 +183,7 @@ def insert_receipt(conn: sqlite3.Connection, data: dict) -> int:
             data.get("pan"),
             data.get("currency"),
             data.get("payment_method"),
-            _parse_ocr_date(data.get("due_date")),
+            _parse_ocr_date(data.get("due_date"), data.get("currency")),
             _safe_float(data.get("discount")),
             data.get("po_number"),
             data.get("place_of_supply"),
@@ -264,7 +258,9 @@ def update_receipt(conn: sqlite3.Connection, receipt_id: int, updates: dict) -> 
         elif field == "hostel_no" and new_value is not None:
             new_value = int(new_value)
         elif field == "date":
-            new_value = _parse_ocr_date(str(new_value)) if new_value else None
+            # Typed by a person: keep their text if it isn't a date, so Review flags it.
+            new_value = (_parse_ocr_date(str(new_value), updates.get("currency") or current["currency"])
+                         or str(new_value)) if new_value else None
 
         old_str = str(old_value) if old_value is not None else None
         new_str = str(new_value) if new_value is not None else None
@@ -330,7 +326,7 @@ def update_receipt_from_ocr(conn: sqlite3.Connection, receipt_id: int, ocr_field
         (
             data.get("vendor"),
             normalized,
-            _parse_ocr_date(data.get("date")),
+            _parse_ocr_date(data.get("date"), data.get("currency")),
             data.get("invoice_no"),
             _safe_float(data.get("amount")),
             _safe_float(data.get("tax")),
@@ -344,7 +340,7 @@ def update_receipt_from_ocr(conn: sqlite3.Connection, receipt_id: int, ocr_field
             data.get("pan"),
             data.get("currency"),
             data.get("payment_method"),
-            _parse_ocr_date(data.get("due_date")),
+            _parse_ocr_date(data.get("due_date"), data.get("currency")),
             _safe_float(data.get("discount")),
             data.get("po_number"),
             data.get("place_of_supply"),

@@ -1,5 +1,5 @@
 import { useRef, useState, useCallback, useEffect } from 'react';
-import { Upload, Image as ImageIcon, Save, Plus, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Upload, Image as ImageIcon, Save, Plus, ChevronLeft, ChevronRight, Trash2 } from 'lucide-react';
 import { useFileUpload, isPdfFile, pdfToRenderedImage, type ReceiptFile } from '../hooks/useFileUpload';
 import ThumbnailStrip from './ThumbnailStrip';
 import ReceiptPreviewEditor from './ReceiptPreviewEditor';
@@ -44,6 +44,77 @@ const makeDraftData = (fileName: string): ReceiptData => ({
   shipping_address: '',
   items_count: '',
 });
+
+// A draft row from /api/staging/{batch}/drafts.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type SavedDraft = Record<string, any> & { id: number; status?: string; image_path?: string; image_url?: string; file_size?: number };
+
+/** Turns a saved draft into the screen's file + form data, without downloading the image. */
+const restoreDraft = (draft: SavedDraft): { file: ReceiptFile; data: ReceiptData; uploadedKey: string | null } => {
+  const id = `draft_${draft.id}`;
+  const filename = draft.image_path?.split('/').pop() || `receipt_${draft.id}.jpg`;
+
+  // Create a lightweight File stub without downloading the image blob.
+  // The real file size comes from the backend so the UI can display it.
+  const file = new File([], filename, { type: 'image/jpeg' });
+  const actualSize = draft.file_size || 0;
+  if (actualSize > 0) {
+    Object.defineProperty(file, 'size', { value: actualSize, writable: false });
+  }
+
+  // Use the direct static-served URL for the preview (no blob download needed).
+  const preview = draft.image_url ? withToken(`${API_BASE}${draft.image_url}`) : '';
+
+  // Keep hash format consistent with addFiles() dedupe logic.
+  const hash = `${filename}_${actualSize}`;
+
+  const restoredFile: ReceiptFile = {
+    id,
+    file,
+    preview,
+    status: 'extracted',
+    isDuplicate: false,
+    isValid: true,
+    hash,
+  };
+  const uploadedKey = draft.image_path ? `${id}:${filename}:${actualSize}` : null;
+
+  const data: ReceiptData = {
+    vendor: draft.vendor || '',
+    date: draft.date || '',
+    invoice_no: draft.invoice_no || '',
+    amount: draft.amount || '0.00',
+    tax: draft.tax || '0.00',
+    total: draft.total || '0.00',
+    hostel_no: draft.hostel_no || '',
+    account_no: draft.account_no || '',
+    ifsc: draft.ifsc || '',
+    remarks: draft.remarks || '',
+    gstin: draft.gstin || '',
+    pan: draft.pan || '',
+    currency: draft.currency || '',
+    payment_method: draft.payment_method || '',
+    due_date: draft.due_date || '',
+    discount: draft.discount || '0.00',
+    po_number: draft.po_number || '',
+    place_of_supply: draft.place_of_supply || '',
+    confidence: draft.confidence !== undefined ? draft.confidence : null,
+    amount_paid: draft.amount_paid || '',
+    amount_remaining: draft.amount_remaining || '',
+    shipping_amount: draft.shipping_amount || '',
+    order_number: draft.order_number || '',
+    waybill_number: draft.waybill_number || '',
+    phone: draft.phone || '',
+    email: draft.email || '',
+    customer_name: draft.customer_name || '',
+    billing_address: draft.billing_address || '',
+    shipping_address: draft.shipping_address || '',
+    items_count: draft.items_count || '',
+    field_confidence: draft.field_confidence ?? null,
+    ocr_text: draft.ocr_text || '',
+  };
+  return { file: restoredFile, data, uploadedKey };
+};
 
 // Run Baseline DocTR sequentially so PyTorch CPU threads and RAM don't contend across parallel uploads.
 const OCR_CONCURRENCY = 1;
@@ -206,6 +277,10 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
   const isSavingRef = useRef(false);
   const loadedRef = useRef(false);
   const uploadedFileKeysRef = useRef<Set<string>>(new Set());
+  // Drafts the background queue made: every one already on screen, and those
+  // not yet saved from here (the server keeps 'new' drafts a save doesn't name).
+  const seenDraftIdsRef = useRef<Set<number>>(new Set());
+  const adoptedNewIdsRef = useRef<Set<number>>(new Set());
   const [draftStatus, setDraftStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
 
   // Load saved drafts on mount
@@ -222,76 +297,15 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
       const restoredData: Record<string, ReceiptData> = {};
       const seenHashes = new Set<string>();
 
-      for (const draft of drafts) {
-        const id = `draft_${draft.id}`;
-        const filename = draft.image_path?.split('/').pop() || `receipt_${draft.id}.jpg`;
-
-        // Create a lightweight File stub without downloading the image blob.
-        // The real file size comes from the backend so the UI can display it.
-        const file = new File([], filename, { type: 'image/jpeg' });
-        const actualSize = draft.file_size || 0;
-        if (actualSize > 0) {
-          Object.defineProperty(file, 'size', { value: actualSize, writable: false });
-        }
-
-        // Use the direct static-served URL for the preview (no blob download needed).
-        const preview = draft.image_url ? withToken(`${API_BASE}${draft.image_url}`) : '';
-
-        // Keep hash format consistent with addFiles() dedupe logic.
-        const hash = `${filename}_${actualSize}`;
-        if (seenHashes.has(hash)) {
-          continue;
-        }
-        seenHashes.add(hash);
-
-        const restoredFile: ReceiptFile = {
-          id,
-          file,
-          preview,
-          status: 'extracted',
-          isDuplicate: false,
-          isValid: true,
-          hash,
-        };
-        restoredFiles.push(restoredFile);
-        if (draft.image_path) {
-          uploadedFileKeysRef.current.add(`${id}:${filename}:${actualSize}`);
-        }
-
-        restoredData[id] = {
-          vendor: draft.vendor || '',
-          date: draft.date || '',
-          invoice_no: draft.invoice_no || '',
-          amount: draft.amount || '0.00',
-          tax: draft.tax || '0.00',
-          total: draft.total || '0.00',
-          hostel_no: draft.hostel_no || '',
-          account_no: draft.account_no || '',
-          ifsc: draft.ifsc || '',
-          remarks: draft.remarks || '',
-          gstin: draft.gstin || '',
-          pan: draft.pan || '',
-          currency: draft.currency || '',
-          payment_method: draft.payment_method || '',
-          due_date: draft.due_date || '',
-          discount: draft.discount || '0.00',
-          po_number: draft.po_number || '',
-          place_of_supply: draft.place_of_supply || '',
-          confidence: draft.confidence !== undefined ? draft.confidence : null,
-          amount_paid: draft.amount_paid || '',
-          amount_remaining: draft.amount_remaining || '',
-          shipping_amount: draft.shipping_amount || '',
-          order_number: draft.order_number || '',
-          waybill_number: draft.waybill_number || '',
-          phone: draft.phone || '',
-          email: draft.email || '',
-          customer_name: draft.customer_name || '',
-          billing_address: draft.billing_address || '',
-          shipping_address: draft.shipping_address || '',
-          items_count: draft.items_count || '',
-          field_confidence: draft.field_confidence ?? null,
-          ocr_text: draft.ocr_text || '',
-        };
+      for (const draft of drafts as SavedDraft[]) {
+        seenDraftIdsRef.current.add(draft.id);
+        if (draft.status === 'new') adoptedNewIdsRef.current.add(draft.id);
+        const r = restoreDraft(draft);
+        if (seenHashes.has(r.file.hash)) continue;
+        seenHashes.add(r.file.hash);
+        restoredFiles.push(r.file);
+        restoredData[r.file.id] = r.data;
+        if (r.uploadedKey) uploadedFileKeysRef.current.add(r.uploadedKey);
       }
 
       if (restoredFiles.length > 0) {
@@ -351,6 +365,8 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
 
     const formData = new FormData();
     formData.append('metadata', JSON.stringify(metadata));
+    const adoptedSent = [...adoptedNewIdsRef.current];
+    formData.append('adopted_ids', JSON.stringify(adoptedSent));
 
     const pendingKeys: string[] = [];
     for (const f of currentFiles) {
@@ -366,6 +382,7 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
       timeout: 60000,
     }).then(() => {
       pendingKeys.forEach(k => uploadedFileKeysRef.current.add(k));
+      adoptedSent.forEach(id => adoptedNewIdsRef.current.delete(id));
       setDraftStatus('saved');
       setTimeout(() => setDraftStatus('idle'), 2000);
     }).catch(() => {
@@ -451,9 +468,67 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
     if (hasInvalid) clearSelection();
   }, [files, selectedIds, clearSelection]);
 
-  const handlePushSuccess = useCallback(() => {
-    apiClient.delete(`/api/staging/${batchId}/drafts`).catch(() => {});
-  }, [batchId]);
+  // Bills queued for this batch are read in the background; show each one as it finishes.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (!loadedRef.current) return;
+      apiClient.get(`/api/staging/${batchId}/drafts`).then((res) => {
+        const fresh = ((res.data?.drafts ?? []) as SavedDraft[])
+          .filter(d => d.status === 'new' && !seenDraftIdsRef.current.has(d.id));
+        if (fresh.length === 0) return;
+        const restored = fresh.map(d => {
+          seenDraftIdsRef.current.add(d.id);
+          adoptedNewIdsRef.current.add(d.id);
+          const r = restoreDraft(d);
+          if (r.uploadedKey) uploadedFileKeysRef.current.add(r.uploadedKey);
+          return r;
+        });
+        setFiles(prev => {
+          const have = new Set(prev.map(f => f.hash));
+          return [...prev, ...restored.map(r => r.file).filter(f => !have.has(f.hash))];
+        });
+        setReceiptDataMap(prev => {
+          const next = { ...prev };
+          restored.forEach(r => { next[r.file.id] = r.data; });
+          return next;
+        });
+        addToast(`${restored.length} queued bill(s) read and added as drafts`, 'info', 2500);
+      }).catch(() => {});
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [batchId, setFiles, addToast]);
+
+  const forgetFiles = useCallback((ids: string[]) => {
+    removeFiles(ids);
+    setReceiptDataMap(prev => {
+      const next = { ...prev };
+      ids.forEach(id => delete next[id]);
+      return next;
+    });
+  }, [removeFiles]);
+
+  // Pushed bills are in the database now; the server already dropped their drafts.
+  const handlePushSuccess = useCallback((pushedIds: string[]) => {
+    forgetFiles(pushedIds);
+  }, [forgetFiles]);
+
+  const handleDiscardAll = useCallback(() => {
+    openConfirm({
+      title: `Discard all ${filesRef.current.length} draft(s)?`,
+      message: 'The images and everything extracted from them are deleted. Nothing is saved to the database. Receipts you already pushed are not affected.',
+      confirmText: 'Discard drafts',
+      cancelText: 'Keep',
+      onConfirm: () => {
+        apiClient.delete(`/api/staging/${batchId}/drafts`).then(() => {
+          adoptedNewIdsRef.current.clear();
+          uploadedFileKeysRef.current.clear();
+          setFiles([]);
+          setReceiptDataMap({});
+          addToast('Drafts discarded', 'success');
+        }).catch(() => addToast('Could not discard the drafts', 'error'));
+      },
+    });
+  }, [batchId, openConfirm, setFiles, addToast]);
 
   const handleApproveReceipt = useCallback((fileId: string) => {
     markFilesApproved([fileId]);
@@ -579,12 +654,12 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
                 <DeleteButton
                   selectedIds={selectedIds}
                   onDeleteSuccess={(ids) => {
-                    removeFiles(ids);
-                    setReceiptDataMap(prev => {
-                      const next = { ...prev };
-                      ids.forEach(id => delete next[id]);
-                      return next;
-                    });
+                    forgetFiles(ids);
+                    // An empty screen never saves, so clear the stored drafts here.
+                    if (ids.length >= files.length) {
+                      apiClient.delete(`/api/staging/${batchId}/drafts`).catch(() => {});
+                      adoptedNewIdsRef.current.clear();
+                    }
                   }}
                   onClearSelection={clearSelection}
                 />
@@ -593,6 +668,14 @@ const FileUpload = ({ batchId }: FileUploadProps) => {
                   className="flex items-center gap-1.5 text-sm font-semibold text-slate-600 hover:text-blue-600 bg-slate-100 hover:bg-blue-50 px-3 py-1 rounded-lg transition-colors border border-slate-200"
                 >
                   <Plus size={16} /> Add More
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDiscardAll}
+                  title="Delete every draft in this batch without saving anything to the database"
+                  className="flex items-center gap-1.5 text-sm font-semibold text-red-700 bg-red-50 hover:bg-red-100 px-3 py-1 rounded-lg transition-colors border border-red-200"
+                >
+                  <Trash2 size={16} /> Discard drafts
                 </button>
                 <ExportButton
                   batchId={batchId}

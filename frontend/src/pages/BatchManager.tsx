@@ -1,21 +1,26 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useBatches, useCreateBatch, useDeleteBatch } from '../hooks/useBatches';
+import type { Batch } from '../types';
 import { FolderPlus, X, Eye, Upload, Trash2 } from 'lucide-react';
 import { formatDate } from '../utils/formatters';
 import { useModal } from '../components/modal/useModal';
 import QueryErrorBanner from '../components/QueryErrorBanner';
 import QueuePanel, { QueueUploadButton } from '../components/QueuePanel';
+import BatchProgress from '../components/BatchProgress';
+import { batchCounts } from '../utils/batchCounts';
+import { useQueue } from '../hooks/useQueue';
 
 export default function BatchManager() {
   const navigate = useNavigate();
-  const { data: batches, isLoading, isError, error, refetch } = useBatches();
+  const { data: batches, isLoading, isError, error, refetch } = useBatches(true);
+  const { data: queue } = useQueue();
   const createBatch = useCreateBatch();
   const deleteBatch = useDeleteBatch();
   const { openConfirm } = useModal();
   const [isModalOpen, setIsModalOpen] = useState(false);
 
-  const handleDeleteClick = (batch: any) => {
+  const handleDeleteClick = (batch: Batch) => {
     const stagingCount = batch.staging_count ?? 0;
     
     if (stagingCount === 0) {
@@ -110,6 +115,7 @@ export default function BatchManager() {
           <>
         {batches?.map(batch => {
           const count = batch.receipt_count ?? 0;
+          const counts = batchCounts(batch, queue?.jobs);
 
           return (
             <div
@@ -135,22 +141,31 @@ export default function BatchManager() {
                 </p>
               </div>
 
-              {/* Stage & Review action area */}
-              <div className="border-2 border-dashed border-slate-200 rounded-xl p-4 mb-4 text-center">
-                <p className="text-xs text-slate-400 mb-3 font-medium">
-                  Queue files to read in the background, or stage them to check each one before saving
-                </p>
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  <QueueUploadButton batchId={batch.id} label="Queue files"
-                    className="flex items-center justify-center gap-2 text-sm bg-primary text-white px-4 py-2 rounded-lg font-medium hover:bg-[#153a5c] transition-colors disabled:opacity-50" />
+              {/* Where this batch's bills are: reading -> drafts -> saved */}
+              <div className="mb-4"><BatchProgress counts={counts} /></div>
+
+              <div className="flex flex-wrap items-center gap-2 mb-4">
+                {counts.drafts > 0 ? (
                   <button
                     onClick={() => handleStageClick(batch.id)}
-                    className="flex items-center justify-center gap-2 text-sm border border-primary/30 text-primary px-4 py-2 rounded-lg font-medium hover:bg-[#F2F7FB] transition-colors"
+                    className="flex-1 flex items-center justify-center gap-2 text-sm bg-primary text-white px-4 py-2 rounded-lg font-semibold hover:bg-[#153a5c] transition-colors"
+                    title="Check and edit the drafts, export them, then push the approved ones or discard"
                   >
                     <Upload size={16} />
-                    <span>Stage &amp; Review</span>
+                    <span className="whitespace-nowrap">Check {counts.drafts} draft{counts.drafts === 1 ? '' : 's'}</span>
                   </button>
-                </div>
+                ) : (
+                  <button
+                    onClick={() => handleStageClick(batch.id)}
+                    className="flex-1 flex items-center justify-center gap-2 text-sm border border-primary/30 text-primary px-4 py-2 rounded-lg font-medium hover:bg-[#F2F7FB] transition-colors"
+                    title="Add bills and check each one as it is read"
+                  >
+                    <Upload size={16} />
+                    <span>Open drafts</span>
+                  </button>
+                )}
+                <QueueUploadButton batchId={batch.id} label="Add bills" title="Images, PDF, ZIP or CSV, read in the background into drafts"
+                  className="flex-1 flex items-center justify-center gap-2 text-sm border border-slate-300 text-slate-700 px-4 py-2 rounded-lg font-medium hover:bg-slate-50 transition-colors disabled:opacity-50" />
               </div>
 
               <div className="flex justify-between items-center pt-4 border-t border-slate-100">
@@ -158,7 +173,7 @@ export default function BatchManager() {
                   onClick={() => navigate(`/receipts?batch_id=${batch.id}`)}
                   className="text-sm font-semibold bg-[#F2F7FB] text-primary px-3 py-1.5 rounded-full hover:bg-primary hover:text-white transition-colors"
                 >
-                  {count} Receipt{count !== 1 ? 's' : ''} — View
+                  {count} saved — View
                 </button>
                 <div className="flex items-center gap-2">
                   <button
@@ -168,9 +183,6 @@ export default function BatchManager() {
                   >
                     <Trash2 size={16} />
                   </button>
-                  <span className="text-[10px] text-slate-400 bg-slate-100 px-2 py-0.5 rounded">
-                    Images, PDF, ZIP, CSV
-                  </span>
                 </div>
               </div>
             </div>

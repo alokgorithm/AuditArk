@@ -11,6 +11,7 @@ from fastapi import APIRouter, File, UploadFile, HTTPException
 from fastapi.concurrency import run_in_threadpool
 
 from config import IMAGE_EXTENSIONS
+from services.dates import month_first_for, normalize_date
 from services.ocr_service import process_receipt_image, process_receipt_pdf
 from services.pdf_service import PdfError
 from services.upload_service import MAX_UPLOAD_IMAGE_BYTES, read_upload_limited
@@ -18,93 +19,9 @@ from services.upload_service import MAX_UPLOAD_IMAGE_BYTES, read_upload_limited
 router = APIRouter(prefix="/api/ocr", tags=["ocr"])
 
 
-def _normalize_date_for_input(raw_date: str) -> str:
-    """Normalize OCR date text to YYYY-MM-DD for HTML date input fields.
-
-    Handles a wide variety of OCR output formats including:
-    - DD/MM/YYYY, DD-MM-YYYY, DD.MM.YYYY (and 2-digit year variants)
-    - DD MMM YYYY, DD-MMM-YYYY, DD/MMM/YYYY (month abbreviations)
-    - MMM DD, YYYY (US format with month names)
-    - YYYY-MM-DD (ISO format)
-    - Extra whitespace, commas, and OCR noise
-    """
-    if not raw_date:
-        return ""
-
-    # Clean up OCR noise: strip stray month colons ("October: 21, 2015"), commas, extra whitespace
-    text = str(raw_date).strip()
-    text = re.sub(r"([A-Za-z]+):\s*(\d)", r"\1 \2", text)
-    text = text.replace(",", " ")
-    text = " ".join(text.split())
-    if not text:
-        return ""
-
-    # Already in ISO format
-    try:
-        return datetime.strptime(text, "%Y-%m-%d").strftime("%Y-%m-%d")
-    except ValueError:
-        pass
-
-    candidates = [
-        # DD/MM/YYYY family
-        "%d/%m/%Y", "%d/%m/%y",
-        "%d-%m-%Y", "%d-%m-%y",
-        "%d.%m.%Y", "%d.%m.%y",
-
-        # DD MMM YYYY family (month abbreviations)
-        "%d %b %Y", "%d %B %Y",
-        "%d %b %y", "%d %B %y",
-        "%d-%b-%Y", "%d-%b-%y",
-        "%d/%b/%Y", "%d/%b/%y",
-        "%d.%b.%Y", "%d.%b.%y",
-
-        # MMM DD YYYY family (US-style with month name first)
-        "%b %d %Y", "%B %d %Y",
-        "%b %d %y", "%B %d %y",
-        "%b-%d-%Y", "%b-%d-%y",
-
-        # YYYY-MM-DD / YYYY/MM/DD (ISO variants)
-        "%Y/%m/%d", "%Y.%m.%d",
-
-        # MM/DD/YYYY (US numeric — tried last to avoid DD/MM ambiguity)
-        "%m/%d/%Y", "%m/%d/%y",
-        "%m-%d-%Y", "%m-%d-%y",
-
-        # DD MM YYYY (space-separated, common OCR output)
-        "%d %m %Y", "%d %m %y",
-    ]
-
-    for fmt in candidates:
-        try:
-            parsed = datetime.strptime(text, fmt)
-            # Sanity check: reject dates with year < 1990 or > 2100
-            if 1990 <= parsed.year <= 2100:
-                return parsed.strftime("%Y-%m-%d")
-        except ValueError:
-            continue
-
-    # Last resort: try regex to extract a date-like substring from noisy text
-    # e.g. "Invoice Date: 21/05/2026 some other text"
-    date_match = re.search(r"(\d{1,2})\s*[/.\-]\s*(\d{1,2})\s*[/.\-]\s*(\d{2,4})", text)
-    if date_match:
-        d, m, y = date_match.group(1), date_match.group(2), date_match.group(3)
-        try:
-            if len(y) == 2:
-                y = "20" + y
-            parsed = datetime(int(y), int(m), int(d))
-            if 1990 <= parsed.year <= 2100:
-                return parsed.strftime("%Y-%m-%d")
-        except (ValueError, TypeError):
-            # Try swapped DD/MM
-            try:
-                parsed = datetime(int(y), int(d), int(m))
-                if 1990 <= parsed.year <= 2100:
-                    return parsed.strftime("%Y-%m-%d")
-            except (ValueError, TypeError):
-                pass
-
-    # If we cannot confidently parse it, keep it blank instead of showing an invalid date.
-    return ""
+def _normalize_date_for_input(raw_date: str, currency: str | None = None) -> str:
+    """YYYY-MM-DD for the date input, or "" if OCR's text isn't a clear date."""
+    return normalize_date(raw_date, month_first_for(currency))
 
 
 MAX_PDF_BYTES = 25 * 1024 * 1024
@@ -165,8 +82,8 @@ async def scan_receipt(file: UploadFile = File(...)):
     # Build category remark
     category = fields.get("category")
     remarks = f"[Auto] {category}" if category else ""
-    normalized_date = _normalize_date_for_input(fields.get("date") or "")
-    normalized_due_date = _normalize_date_for_input(fields.get("due_date") or "")
+    normalized_date = _normalize_date_for_input(fields.get("date") or "", fields.get("currency"))
+    normalized_due_date = _normalize_date_for_input(fields.get("due_date") or "", fields.get("currency"))
 
     result = {
         "vendor": fields.get("vendor_name") or "",

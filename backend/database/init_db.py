@@ -1,5 +1,6 @@
 """Initialize the database by running schema.sql + migrations."""
 
+import re
 import json
 from pathlib import Path
 from database.connection import get_db, migrate_legacy_db
@@ -22,6 +23,7 @@ def init_db():
         # and CREATE INDEX IF NOT EXISTS now works because columns exist
         conn.executescript(schema_sql)
         _sync_fts(conn)
+        _repair_dates(conn)
 
         # Seed default settings if not present
         _seed_default_settings(conn)
@@ -301,7 +303,8 @@ def _run_migrations(conn):
 # Columns added in 2.2. Tables that don't exist yet get them from schema.sql.
 _V22_COLUMNS = {
     "receipts": {"field_confidence": "TEXT", "ocr_text": "TEXT"},
-    "staging_receipts": {"field_confidence": "TEXT", "ocr_text": "TEXT"},
+    "staging_receipts": {"field_confidence": "TEXT", "ocr_text": "TEXT", "image_hash": "TEXT"},
+    "ocr_jobs": {"draft_id": "INTEGER"},
     "vendors": {"default_category": "TEXT", "default_hostel_no": "INTEGER"},
 }
 
@@ -318,6 +321,43 @@ def _v22_migrations(conn):
             if col not in have:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {col_type}")
                 print(f"  Migration: added '{col}' column to {table}")
+
+
+_ISO_GLOB = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]"
+
+
+def _repair_dates(conn):
+    """Convert dates saved as raw OCR text ("12/29/2023", "21-Dec-20") to YYYY-MM-DD.
+
+    2.2.0's background queue stored them unconverted. Only rows that read
+    clearly are changed; locked receipts are left exactly as they are.
+    """
+    from services import audit_service
+    from services.dates import month_first_for, normalize_date
+
+    rows = conn.execute(
+        f"""SELECT id, date, due_date, currency FROM receipts
+            WHERE COALESCE(status, '') != 'locked'
+              AND ((date IS NOT NULL AND date != '' AND date NOT GLOB '{_ISO_GLOB}')
+                OR (due_date IS NOT NULL AND due_date != '' AND due_date NOT GLOB '{_ISO_GLOB}'))"""
+    ).fetchall()
+    fixed = 0
+    for r in rows:
+        changes = {}
+        for col in ("date", "due_date"):
+            raw = r[col]
+            if raw and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+                iso = normalize_date(raw, month_first_for(r["currency"]))
+                if iso:
+                    changes[col] = [raw, iso]
+        if changes:
+            sets = ", ".join(f"{c} = ?" for c in changes)
+            conn.execute(f"UPDATE receipts SET {sets} WHERE id = ?", [v[1] for v in changes.values()] + [r["id"]])
+            audit_service.log(conn, "edit", "receipt", r["id"], {"changes": changes, "reason": "date format repair"},
+                              username="system")
+            fixed += 1
+    if fixed:
+        print(f"  Repaired the date format on {fixed} receipt(s)")
 
 
 def _sync_fts(conn):

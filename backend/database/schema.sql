@@ -105,6 +105,7 @@ CREATE TABLE IF NOT EXISTS staging_receipts (
     confidence      REAL,
     field_confidence TEXT,
     ocr_text        TEXT,
+    image_hash      TEXT,
     created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -203,6 +204,7 @@ CREATE TABLE IF NOT EXISTS ocr_jobs (
     status        TEXT NOT NULL DEFAULT 'queued',  -- queued | running | done | failed | duplicate | cancelled
     error         TEXT,
     receipt_id    INTEGER,
+    draft_id      INTEGER,                -- staging_receipts row it became
     attempts      INTEGER NOT NULL DEFAULT 0,
     created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     started_at    TIMESTAMP,

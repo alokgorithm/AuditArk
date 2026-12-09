@@ -75,8 +75,18 @@ def _issue(field_name, level, code, message, related_id=None) -> dict:
     return d
 
 
-def _money(x: float) -> str:
-    return f"₹{x:,.2f}"
+CURRENCY_SYMBOLS = {"INR": "₹", "USD": "$", "EUR": "€", "GBP": "£", "JPY": "¥", "AUD": "A$", "CAD": "C$",
+                    "SGD": "S$", "NZD": "NZ$", "AED": "AED ", "ZAR": "R", "CHF": "CHF ", "SAR": "SAR ", "MYR": "RM"}
+
+
+def _money(x: float, currency: str | None = None) -> str:
+    """Amount in the bill's own currency (₹ when none was detected)."""
+    code = (currency or "INR").upper()
+    return f"{CURRENCY_SYMBOLS.get(code, code + ' ')}{x:,.2f}"
+
+
+def is_inr(currency) -> bool:
+    return (currency or "INR").upper() in ("INR", "")
 
 
 # ── context: everything that needs the whole ledger, loaded once ──────────
@@ -141,6 +151,10 @@ def validate(r: dict, ctx: Context) -> list[dict]:
     amount, tax, total = _num(r.get("amount")), _num(r.get("tax")), _num(r.get("total"))
     discount = _num(r.get("discount")) or 0.0
     shipping = _num(r.get("shipping_amount")) or 0.0
+    cur = r.get("currency")
+
+    def money(x):
+        return _money(x, cur)
 
     # Required basics
     if not (r.get("vendor") or "").strip():
@@ -161,14 +175,14 @@ def validate(r: dict, ctx: Context) -> list[dict]:
         if abs(expected - total) > tol:
             out.append(_issue(
                 "total", "warning", "total_mismatch",
-                f"Subtotal {_money(amount)} + tax {_money(tax)}"
-                + (f" - discount {_money(discount)}" if discount else "")
-                + (f" + shipping {_money(shipping)}" if shipping else "")
-                + f" = {_money(expected)}, but the total is {_money(total)}.",
+                f"Subtotal {money(amount)} + tax {money(tax)}"
+                + (f" - discount {money(discount)}" if discount else "")
+                + (f" + shipping {money(shipping)}" if shipping else "")
+                + f" = {money(expected)}, but the total is {money(total)}.",
             ))
     elif amount and total is not None and amount - discount > total + rl["total_tolerance"]:
         out.append(_issue("amount", "warning", "subtotal_exceeds_total",
-                          f"Subtotal {_money(amount)} is more than the total {_money(total)}."))
+                          f"Subtotal {money(amount)} is more than the total {money(total)}."))
 
     # Bank / tax identifiers
     ifsc = (r.get("ifsc") or "").strip().upper()
@@ -202,15 +216,16 @@ def validate(r: dict, ctx: Context) -> list[dict]:
     # Unusually large
     vkey = ctx.vendor_key(r.get("normalized_vendor"), r.get("vendor"))
     if total is not None:
-        if total > rl["large_amount"]:
+        # The limit is in rupees, so it only applies to rupee bills.
+        if is_inr(cur) and total > rl["large_amount"]:
             out.append(_issue("total", "warning", "large_amount",
-                              f"Total {_money(total)} is above the {_money(rl['large_amount'])} review limit."))
+                              f"Total {money(total)} is above the {money(rl['large_amount'])} review limit."))
         median = ctx.vendor_median.get(vkey)
         if (median and ctx.vendor_count.get(vkey, 0) >= rl["vendor_outlier_min_receipts"]
                 and total > median * rl["vendor_outlier_factor"]):
             out.append(_issue("total", "warning", "unusual_for_vendor",
-                              f"Total {_money(total)} is over {rl['vendor_outlier_factor']:g}x this vendor's "
-                              f"usual {_money(median)}."))
+                              f"Total {money(total)} is over {rl['vendor_outlier_factor']:g}x this vendor's "
+                              f"usual {money(median)}."))
 
     # Duplicates by content
     if vkey:

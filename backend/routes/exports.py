@@ -10,7 +10,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from database.connection import get_db
-from services.excel_export import generate_excel
+from services.excel_export import generate_draft_excel, generate_excel
 from services.export_safety import sanitize_spreadsheet_cell
 from services.pdf_file_export import generate_pdf
 from services import license_service
@@ -58,6 +58,25 @@ def download_excel(
         buf,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": "attachment; filename=receipts_export.xlsx"},
+    )
+
+
+class DraftExportRequest(BaseModel):
+    batch_id: int
+    rows: list[dict]
+
+
+@router.post("/drafts/excel")
+def export_drafts_excel(req: DraftExportRequest):
+    """Excel of a batch's drafts as they are on screen, without saving them to the database."""
+    if not req.rows:
+        raise HTTPException(status_code=400, detail="No receipts to export")
+    with get_db() as conn:
+        buf = license_service.watermark_export(conn, generate_draft_excel(conn, req.batch_id, req.rows), "excel")
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename=batch_{req.batch_id}_drafts.xlsx"},
     )
 
 

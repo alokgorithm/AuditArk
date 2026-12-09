@@ -124,9 +124,12 @@ def test_queue_processes_files_and_detects_duplicates(auth_client, fake_ocr):
     assert ocr_queue.wait_idle(20)
     st = auth_client.get("/api/queue", params={"batch_id": bid}).json()
     assert st["counts"]["done"] == 2
-    rid = next(j["receipt_id"] for j in st["jobs"] if j["status"] == "done")
-    receipt = auth_client.get(f"/api/receipts/{rid}").json()
-    assert receipt["field_confidence"]["vendor"] == 0.55
+    # Queued files become drafts of the batch, not database receipts.
+    assert all(j["receipt_id"] is None and j["draft_id"] for j in st["jobs"] if j["status"] == "done")
+    drafts = auth_client.get(f"/api/staging/{bid}/drafts").json()["drafts"]
+    assert len(drafts) == 2 and {d["status"] for d in drafts} == {"new"}
+    assert drafts[0]["field_confidence"]["vendor"] == 0.55
+    assert auth_client.get("/api/receipts", params={"batch_id": bid}).json()["count"] == 0
     # Same image again -> duplicate, no second receipt.
     auth_client.post(f"/api/queue/batches/{bid}", files=[("files", ("again.png", _png("qa"), "image/png"))])
     assert ocr_queue.wait_idle(20)
@@ -406,3 +409,65 @@ def test_roles_and_locking(auth_client, logins):
     assert rec.status_code == 200 and rec.json()["new_recovery_code"]
     assert auth_client.post("/api/auth/recover", json={"code": first.json()["recovery_code"],
                                                        "username": "boss", "new_password": "x" * 8}).status_code == 400
+
+
+# ── drafts: edit, export, then push or discard ─────────────────────────────
+
+def _drafts(auth_client, bid):
+    return auth_client.get(f"/api/staging/{bid}/drafts").json()["drafts"]
+
+
+def test_draft_session_export_push_some_discard_rest(auth_client, fake_ocr):
+    bid = _batch(auth_client, "draft-session")
+    files = [("files", (f"d{i}.png", _png(f"draft{i}"), "image/png")) for i in range(3)]
+    auth_client.post(f"/api/queue/batches/{bid}", files=files)
+    assert ocr_queue.wait_idle(20)
+    drafts = _drafts(auth_client, bid)
+    assert len(drafts) == 3
+
+    # The screen loads them, edits one and saves; a fourth arrives meanwhile.
+    rows = [{**d, "filename": d["image_path"].split("/")[-1]} for d in drafts]
+    rows[0]["vendor"] = "Edited Vendor"
+    auth_client.post(f"/api/queue/batches/{bid}", files=[("files", ("late.png", _png("late"), "image/png"))])
+    assert ocr_queue.wait_idle(20)
+    import json as _json
+    r = auth_client.post(f"/api/staging/{bid}/save", data={
+        "metadata": _json.dumps(rows), "adopted_ids": _json.dumps([d["id"] for d in drafts])})
+    assert r.status_code == 200, r.text
+    after = _drafts(auth_client, bid)
+    assert len(after) == 4, "a save must not drop a draft the screen hasn't loaded yet"
+    assert any(d["vendor"] == "Edited Vendor" for d in after)
+
+    # Export the drafts without touching the database.
+    before = auth_client.get("/api/receipts").json()["count"]
+    vendors_before = len(auth_client.get("/api/vendors").json())
+    x = auth_client.post("/api/export/drafts/excel", json={"batch_id": bid, "rows": rows})
+    assert x.status_code == 200 and x.content[:2] == b"PK"
+    import io
+    from openpyxl import load_workbook
+    ws = load_workbook(io.BytesIO(x.content))["Raw_Data"]
+    assert any("Edited Vendor" in [c.value for c in row] for row in ws.iter_rows())
+    assert auth_client.get("/api/receipts").json()["count"] == before
+    assert len(auth_client.get("/api/vendors").json()) == vendors_before
+
+    # Push only the first; the rest stay as drafts.
+    p = auth_client.post(f"/api/batches/{bid}/push", data={"receipts_json": _json.dumps([rows[0]])})
+    assert p.status_code == 200 and p.json()["inserted"] == 1, p.text
+    left = _drafts(auth_client, bid)
+    assert len(left) == 3 and all(d["vendor"] != "Edited Vendor" for d in left)
+    assert auth_client.get("/api/receipts", params={"batch_id": bid}).json()["count"] == 1
+
+    # Discard the rest: nothing more reaches the database.
+    assert auth_client.delete(f"/api/staging/{bid}/drafts").json()["deleted"] == 3
+    assert _drafts(auth_client, bid) == []
+    assert auth_client.get("/api/receipts", params={"batch_id": bid}).json()["count"] == 1
+
+
+def test_same_image_queued_twice_is_a_duplicate_draft(auth_client, fake_ocr):
+    bid = _batch(auth_client, "draft-dup")
+    auth_client.post(f"/api/queue/batches/{bid}", files=[("files", ("x.png", _png("dupdraft"), "image/png"))])
+    assert ocr_queue.wait_idle(20)
+    auth_client.post(f"/api/queue/batches/{bid}", files=[("files", ("y.png", _png("dupdraft"), "image/png"))])
+    assert ocr_queue.wait_idle(20)
+    st = auth_client.get("/api/queue", params={"batch_id": bid}).json()
+    assert st["counts"]["duplicate"] == 1 and len(_drafts(auth_client, bid)) == 1

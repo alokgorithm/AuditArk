@@ -84,7 +84,44 @@ def _format_currency_cols(ws, cols: list[int], start_row: int, end_row: int):
 def generate_excel(conn: sqlite3.Connection, **filters) -> io.BytesIO:
     """Generate a multi-sheet Excel workbook. Returns bytes buffer."""
     _, receipts = query_receipts(conn, **filters)
+    return build_workbook(conn, receipts)
 
+
+def _float(v):
+    if v in (None, ""):
+        return None
+    try:
+        return float(str(v).replace(",", ""))
+    except (TypeError, ValueError):
+        return None
+
+
+def generate_draft_excel(conn: sqlite3.Connection, batch_id: int, rows: list[dict]) -> io.BytesIO:
+    """Same workbook as a normal export, for drafts that are not in the database yet."""
+    receipts = []
+    for i, r in enumerate(rows, 1):
+        d = {k: (v if v != "" else None) for k, v in r.items() if not isinstance(v, (dict, list))}
+        for k in ("amount", "tax", "total", "discount", "shipping_amount", "amount_paid", "amount_remaining"):
+            if k in d:
+                d[k] = _float(d[k])
+        try:
+            d["hostel_no"] = int(d["hostel_no"]) if d.get("hostel_no") is not None else None
+        except (TypeError, ValueError):
+            d["hostel_no"] = None
+        d["id"] = i
+        d["batch_id"] = batch_id
+        d["status"] = d.get("status") or "draft"
+        d.setdefault("category", None)
+        # Not normalize_vendor(): it adds new vendors, and a draft export writes nothing.
+        d["normalized_vendor"] = " ".join(str(d.get("vendor") or "").upper().split()) or None
+        for k in ("account_no", "ifsc", "remarks", "amount", "tax", "total"):
+            d.setdefault(k, None)
+        receipts.append(d)
+    return build_workbook(conn, receipts)
+
+
+def build_workbook(conn: sqlite3.Connection, receipts: list[dict]) -> io.BytesIO:
+    """The export workbook (raw data, vendor, category and hostel sheets) for these receipts."""
     # Read field config for dynamic export columns
     field_config = get_field_config(conn)
     export_columns = field_config.get("export_columns", [])

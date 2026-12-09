@@ -48,7 +48,8 @@ type PushBatchButtonProps = {
   receiptDataMap: Record<string, ReceiptData>;
   setActiveIndex: (index: number) => void;
   markFilesApproved: (ids: string[]) => void;
-  onPushSuccess?: () => void;
+  /** Files now in the database (duplicates that were skipped are not included). */
+  onPushSuccess?: (pushedIds: string[]) => void;
 };
 
 const toPayload = (data: ReceiptData) => {
@@ -150,7 +151,10 @@ const PushBatchButton = ({
       if (result.duplicates.length > 0) {
         addToast(`${result.duplicates.length} duplicates skipped`, 'warning');
       }
-      onPushSuccess?.();
+      const skipped = new Set(
+        (result.duplicates as { file?: string }[]).map(d => d.file).filter(Boolean) as string[],
+      );
+      onPushSuccess?.(targetFiles.filter(f => !skipped.has(f.file.name)).map(f => f.id));
     } catch {
       addToast('Failed to push data', 'error');
     } finally {

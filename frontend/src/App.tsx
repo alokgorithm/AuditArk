@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { isAuthError, isLoginRequired } from './api/client';
 import AuthGate from './components/AuthGate';
@@ -15,8 +15,7 @@ import Exports from './pages/Exports';
 import Settings from './pages/Settings';
 import TemplateManager from './pages/TemplateManager';
 import TemplateBuilder from './pages/TemplateBuilder';
-import ReviewQueue from './pages/ReviewQueue';
-import QueuePage from './pages/QueuePage';
+import Inbox from './pages/Inbox';
 import Budgets from './pages/Budgets';
 import SearchPage from './pages/SearchPage';
 import AuditLog from './pages/AuditLog';
@@ -61,8 +60,10 @@ export default function App() {
               <Route path="batches/:id/stage" element={<StagingUpload />} />
               <Route path="receipts" element={<ReceiptBrowser />} />
               <Route path="receipts/:id" element={<ReceiptDetail />} />
-              <Route path="review" element={<ReviewQueue />} />
-              <Route path="queue" element={<QueuePage />} />
+              <Route path="inbox" element={<Inbox />} />
+              {/* Old addresses: OCR Queue and Review are tabs of the Inbox now. */}
+              <Route path="review" element={<Navigate to="/inbox?tab=review" replace />} />
+              <Route path="queue" element={<Navigate to="/inbox?tab=reading" replace />} />
               <Route path="budgets" element={<Budgets />} />
               <Route path="search" element={<SearchPage />} />
               <Route path="history" element={<AuditLog />} />

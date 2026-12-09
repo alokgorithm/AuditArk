@@ -22,7 +22,7 @@ const STATUS: Record<JobStatus, { label: string; cls: string; Icon: typeof Clock
 const ACCEPT = '.jpg,.jpeg,.png,.webp,.bmp,.tif,.tiff,.pdf,.zip,.csv';
 
 /** Pick files and add them to the background OCR queue for a batch. */
-export function QueueUploadButton({ batchId, className, label = 'Add files to queue' }: { batchId: number; className?: string; label?: string }) {
+export function QueueUploadButton({ batchId, className, label = 'Add files to queue', title }: { batchId: number; className?: string; label?: string; title?: string }) {
   const ref = useRef<HTMLInputElement>(null);
   const enqueue = useEnqueueFiles();
   const { addToast } = useToast();
@@ -43,7 +43,7 @@ export function QueueUploadButton({ batchId, className, label = 'Add files to qu
             onError: (err) => addToast(errorMessage(err, 'Could not add files'), 'error'),
           });
         }} />
-      <button type="button" onClick={() => ref.current?.click()} disabled={enqueue.isPending}
+      <button type="button" onClick={() => ref.current?.click()} disabled={enqueue.isPending} title={title}
         className={className ?? 'px-3 py-2 text-sm font-medium text-white bg-[#1F4E79] rounded-lg hover:bg-[#173d5f] disabled:opacity-50 flex items-center gap-1.5'}>
         <UploadCloud className="w-4 h-4" />
         {enqueue.isPending ? 'Uploading…' : label}
@@ -112,7 +112,7 @@ export default function QueuePanel({ batchId, compact = false }: { batchId?: num
                 <Eraser className="w-3.5 h-3.5" />Clear finished
               </button>
             )}
-            {compact && <Link to="/queue" className="text-xs font-medium text-[#1F4E79] hover:underline">Open queue</Link>}
+            {compact && <Link to="/inbox?tab=reading" className="text-xs font-medium text-[#1F4E79] hover:underline">Open in Inbox</Link>}
           </div>
         </div>
         {total > 0 && (
@@ -152,6 +152,12 @@ function JobRow({ j, showBatch, onRetry, onCancel }: { j: OcrJob; showBatch: boo
           </div>
         )}
       </div>
+      {j.draft_id && j.batch_id && !j.receipt_id && (
+        <Link to={`/batches/${j.batch_id}/stage`} title="Check, edit or export it as a draft, then push or discard"
+          className="text-xs font-medium text-[#1F4E79] hover:underline shrink-0">
+          Open draft
+        </Link>
+      )}
       {j.receipt_id && (
         <Link to={`/receipts/${j.receipt_id}`} className="text-xs font-medium text-[#1F4E79] hover:underline shrink-0">
           {j.status === 'duplicate' ? 'View original' : 'Open'}

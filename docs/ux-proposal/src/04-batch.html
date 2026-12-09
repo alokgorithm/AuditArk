@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="app.css">
+<style>
+.kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; padding: 4px 24px 0; }
+.k { border: 1px solid #e2e8f0; border-radius: 12px; padding: 10px 14px; }
+.k .t { font-size: 11px; color: #64748b; font-weight: 600; } .k .v { font-size: 20px; font-weight: 800; margin-top: 2px; }
+.prog { display: flex; height: 12px; border-radius: 99px; overflow: hidden; gap: 2px; margin: 14px 24px 4px; }
+.grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 14px; padding: 16px 24px; }
+.tile { border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; background: #fff; }
+.tile .pic { height: 120px; background: linear-gradient(#fff 0 16%, #e2e8f0 16% 19%, #fff 19% 32%, #e2e8f0 32% 35%, #fff 35% 52%, #cbd5e1 52% 55%, #fff 55%); position: relative; border-bottom: 1px solid #e2e8f0; }
+.tile .pic .spin { top: 46px; left: calc(50% - 11px); }
+.tile .meta { padding: 7px 9px; font-size: 11.5px; }
+.tile .meta b { display: block; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.drop2 { border: 2px dashed #9cc3e6; background: #f2f7fb; border-radius: 12px; display: grid; place-items: center; text-align: center; color: #1F4E79; font-size: 12px; min-height: 172px; }
+</style></head>
+<body data-on="batches">
+<div class="app"><aside class="side"></aside>
+<main class="main" style="position:relative"><div class="panel">
+  <div class="head">
+    <div><div class="muted" style="font-size:12px">Batches ›</div><h1>Dec 2026 · Hostel 4</h1><div class="sub">Default hostel 4 · created 01-12-2026 · 24 bills</div></div>
+    <div style="display:flex;gap:8px"><span class="btn">⇩ Export batch</span><span class="btn">🔒 Lock approved</span><span class="btn pri">▶ Verify next (7)</span></div>
+  </div>
+  <div class="kpis">
+    <div class="k"><div class="t">Total (₹ bills)</div><div class="v num" style="color:#1F4E79">₹ 52,410</div></div>
+    <div class="k"><div class="t">Total ($ bills)</div><div class="v num" style="color:#1F4E79">$ 1,332.69</div></div>
+    <div class="k"><div class="t">GST input credit</div><div class="v num" style="color:#047857">₹ 4,182</div></div>
+    <div class="k"><div class="t">Needs review</div><div class="v num" style="color:#b45309">7 · ₹ 18,050</div></div>
+    <div class="k"><div class="t">Budget (Hostel 4)</div><div class="v num">78% <span style="font-size:12px;color:#64748b;font-weight:600">of ₹ 67,000</span></div></div>
+  </div>
+  <div class="prog"><i style="flex:3;background:#257de0"></i><i style="flex:7;background:#f59e0b"></i><i style="flex:10;background:#059669"></i><i style="flex:4;background:#7c3aed"></i></div>
+  <div style="display:flex;gap:8px;padding:0 24px;font-size:11.5px"><span class="pill p-blue">3 reading</span><span class="pill p-amber">7 need review</span><span class="pill p-green">10 approved</span><span class="pill p-purple">4 locked</span>
+    <span style="margin-left:auto" class="muted">Show: <b>All</b> · Needs review · Approved</span></div>
+  <div class="grid">
+    <div class="drop2"><div><div style="font-size:26px">⇪</div><b>Drop bills</b><br>or click to add</div></div>
+    <div class="tile"><div class="pic" style="opacity:.7"><span class="spin"></span></div><div class="meta"><b>IMG_2041.jpg</b><span class="pill p-blue">Reading…</span></div></div>
+    <div class="tile"><div class="pic" style="opacity:.7"><span class="spin"></span></div><div class="meta"><b>IMG_2042.jpg</b><span class="pill p-blue">Reading…</span></div></div>
+    <div class="tile"><div class="pic" style="opacity:.5"></div><div class="meta"><b>bills_dec.zip (3)</b><span class="pill p-gray">Waiting</span></div></div>
+    <div class="tile"><div class="pic"></div><div class="meta"><b>PARKASH BROTHERS</b><span class="num">₹ 2,544.00</span> <span class="pill p-red">Duplicate</span></div></div>
+    <div class="tile"><div class="pic"></div><div class="meta"><b>COMPANY NAME</b><span class="num">$ 20.27</span> <span class="pill p-amber">Review</span></div></div>
+    <div class="tile"><div class="pic"></div><div class="meta"><b>Sharma Milk Agency</b><span class="num">₹ 8,250.00</span> <span class="pill p-green">Approved</span></div></div>
+    <div class="tile"><div class="pic"></div><div class="meta"><b>Gupta Electricals</b><span class="num">₹ 1,600.00</span> <span class="pill p-purple">Locked</span></div></div>
+    <div class="tile"><div class="pic"></div><div class="meta"><b>ICH ING</b><span class="num">$ 1,312.42</span> <span class="pill p-amber">Review</span></div></div>
+    <div class="tile"><div class="pic"></div><div class="meta"><b>Surabhi Hardwares</b><span class="num">₹ 3,500.00</span> <span class="pill p-amber">Review</span></div></div>
+    <div class="tile"><div class="pic" style="background:#fef2f2;display:grid;place-items:center;color:#b91c1c;font-size:22px">✕</div><div class="meta"><b>blurry_scan.png</b><span class="pill p-red">Couldn’t read</span> <a style="color:#1F4E79;font-weight:700">Retry</a></div></div>
+    <div class="tile"><div class="pic"></div><div class="meta"><b>ChildCare Hospital</b><span class="num">$ 268.13</span> <span class="pill p-green">Approved</span></div></div>
+  </div>
+</div>
+<div class="dot" style="left:484px;top:102px">1</div>
+<div class="dot" style="left:170px;top:230px">2</div>
+<div class="dot" style="left:1156px;top:50px">3</div>
+<div class="notes" style="left:40px;right:40px;top:700px;grid-template-columns:repeat(3,1fr)"><div class="note"><span class="nk">1</span><b>Totals kept per currency</b>, plus GST credit and money still to review — what an accountant asks first.</div><div class="note"><span class="nk">2</span><b>Your queued files are right here</b>, with live status. Failed reads have a Retry.</div><div class="note"><span class="nk">3</span><b>One button</b> walks you through the 7 bills that need you, in the Verify screen.</div></div>
+</main></div>
+<script src="side.js"></script>
+</body></html>

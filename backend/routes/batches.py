@@ -159,6 +159,7 @@ def _run_push(batch_id: int, receipts: list, file_contents: dict[str, bytes],
 
         inserted = 0
         duplicates = []
+        pushed_paths = []
 
         for r in receipts:
             img_path = None
@@ -243,8 +244,17 @@ def _run_push(batch_id: int, receipts: list, file_contents: dict[str, bytes],
                     receipt_data[f] = r[f]
             insert_receipt(conn, receipt_data)
             inserted += 1
+            if fname:
+                try:
+                    pushed_paths.append(f"staging/{batch_id}/{safe_filename(fname)}")
+                except ValueError:
+                    pass
 
-        conn.execute("DELETE FROM staging_receipts WHERE batch_id = ?", (batch_id,))
+        # Only what was pushed leaves the drafts; unapproved drafts and skipped
+        # duplicates stay for review, export or discard.
+        for rel in pushed_paths:
+            conn.execute("DELETE FROM staging_receipts WHERE batch_id = ? AND image_path = ?", (batch_id, rel))
+            (DATA_DIR / rel).unlink(missing_ok=True)
 
         return {
             "batch_id": batch_id,

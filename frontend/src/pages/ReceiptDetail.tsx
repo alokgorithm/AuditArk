@@ -440,6 +440,12 @@ export default function ReceiptDetail() {
             </span>
           )}
           <AccuracyPill confidence={receipt.confidence} className="ml-2" />
+          {receipt.currency && receipt.currency.toUpperCase() !== 'INR' && (
+            <span title="Amounts on this bill are in this currency, not rupees"
+              className="text-[10px] font-bold px-2 py-0.5 rounded-full ml-1 bg-sky-100 text-sky-800">
+              {receipt.currency.toUpperCase()}
+            </span>
+          )}
 
           {missingFields.length > 0 && (
             <span className="text-[10px] font-bold text-amber-600 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full ml-1">

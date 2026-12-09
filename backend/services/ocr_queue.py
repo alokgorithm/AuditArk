@@ -20,7 +20,12 @@ from pathlib import Path
 from config import DATA_DIR, IMAGE_EXTENSIONS
 from database.connection import get_connection, get_db
 from services import audit_service, ocr_service
-from services.receipt_service import check_duplicate, compute_image_hash, insert_receipt, receipt_data_from_ocr
+import json
+
+from services.dates import month_first_for, normalize_date
+from services.receipt_service import (
+    EXTRA_FIELDS, check_duplicate, compute_image_hash, insert_receipt, receipt_data_from_ocr,
+)
 from services.settings_service import get_setting, set_setting
 from services.upload_service import (
     MAX_ZIP_FILES, MAX_ZIP_TOTAL_BYTES, _read_zip_member_bounded, _validate_zip_member,
@@ -281,10 +286,21 @@ def process_job(job: dict) -> None:
                 "SELECT 1 FROM batches WHERE id = ?", (batch_id,)).fetchone():
             raise QueueError("The batch for this file was deleted.")
         existing = check_duplicate(conn, img_hash)
+        draft_dup = None if existing else conn.execute(
+            "SELECT id, batch_id FROM staging_receipts WHERE image_hash = ? LIMIT 1", (img_hash,)).fetchone()
     if existing:
         _finish(job["id"], "duplicate",
                 error=f"Same image as receipt #{existing['id']}", receipt_id=existing["id"])
         _remove_staged(job["file_path"])
+        return
+    if draft_dup:
+        _finish(job["id"], "duplicate",
+                error=f"Same image is already a draft in batch #{draft_dup['batch_id']}")
+        _remove_staged(job["file_path"])
+        return
+
+    if batch_id is not None:
+        _ocr_to_draft(job, batch_id, fields, image_bytes, store_name, img_hash)
         return
 
     abs_path = save_image(batch_id, store_name, image_bytes)
@@ -311,6 +327,67 @@ def process_job(job: dict) -> None:
             (receipt_id, job["id"]),
         )
     _remove_staged(job["file_path"])
+
+
+def _ocr_to_draft(job: dict, batch_id: int, fields, image_bytes: bytes, store_name: str,
+                  img_hash: str) -> None:
+    """Read a batch's file into a draft (staging_receipts), not the ledger.
+
+    Drafts can be checked, edited and exported, then pushed to the database or
+    thrown away. The staging screen picks up drafts with status 'new'.
+    """
+    batch_dir = DATA_DIR / "staging" / str(batch_id)
+    batch_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        name = safe_filename(store_name)
+    except ValueError:
+        name = f"file{Path(store_name).suffix}"
+    dest = batch_dir / f"q{job['id']}_{name}"
+    dest.write_bytes(image_bytes)
+    try:
+        if fields is None:
+            fields = ocr_service.process_receipt_image(str(dest))
+    except Exception as e:
+        dest.unlink(missing_ok=True)
+        _finish(job["id"], "failed", error=f"OCR failed: {e}")
+        return
+
+    p = receipt_data_from_ocr(fields)
+    mf = month_first_for(p.get("currency"))
+    extra = {f: p[f] for f in EXTRA_FIELDS if p.get(f) not in (None, "")}
+    fc = p.get("field_confidence")
+    with get_db() as conn:
+        cur = conn.execute(
+            """INSERT INTO staging_receipts
+               (batch_id, vendor, date, invoice_no, amount, tax, total, hostel_no,
+                account_no, ifsc, remarks, status, image_path, gstin, pan, currency,
+                payment_method, due_date, discount, po_number, place_of_supply,
+                extra_fields, confidence, field_confidence, ocr_text, image_hash)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (batch_id, p.get("vendor") or "", normalize_date(p.get("date"), mf), p.get("invoice_no") or "",
+             _num(p.get("amount")), _num(p.get("tax")), _num(p.get("total")), p.get("hostel_no"),
+             p.get("account_no") or "", p.get("ifsc") or "",
+             f"staging/{batch_id}/{dest.name}", p.get("gstin"), p.get("pan"), p.get("currency"),
+             p.get("payment_method"), normalize_date(p.get("due_date"), mf) or None, _num(p.get("discount")),
+             p.get("po_number"), p.get("place_of_supply"), json.dumps(extra) if extra else None,
+             _num(p.get("confidence")), json.dumps(fc) if isinstance(fc, dict) and fc else None,
+             p.get("ocr_text"), img_hash),
+        )
+        conn.execute(
+            "UPDATE ocr_jobs SET status = 'done', error = NULL, draft_id = ?, "
+            "finished_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (cur.lastrowid, job["id"]),
+        )
+    _remove_staged(job["file_path"])
+
+
+def _num(v):
+    if v in (None, ""):
+        return None
+    try:
+        return float(str(v).replace(",", ""))
+    except (TypeError, ValueError):
+        return None
 
 
 def wait_idle(timeout: float = 30.0) -> bool:

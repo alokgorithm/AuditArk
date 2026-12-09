@@ -12,6 +12,7 @@ export interface OcrJob {
   status: JobStatus;
   error: string | null;
   receipt_id: number | null;
+  draft_id?: number | null;
   attempts: number;
   created_at: string;
   started_at: string | null;

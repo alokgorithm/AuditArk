@@ -173,7 +173,9 @@ _RE_PAN = re.compile(r"([A-Z]{5}\d{4}[A-Z])")
 
 # --- Amount Patterns ---
 # Currency prefix before an amount: handles ₹, $, £, €, ¥, R (ZAR), Rs., and ISO codes without consuming trailing digits
-_AMT_PREFIX = r"(?:\s*:\s*|\s+)*(?:(?:Rs\.?|INR|USD|EUR|GBP|ZAR|CAD|AUD|SGD|NZD|AED|SAR|MYR|JPY|CHF|RM|[₹$£€¥R])\s*)?"
+# OCR often reads a "$" or a dotted leader as ">", "=", "-" or "~" ("BALANCE DUE > 20.27"),
+# so those are accepted as separators too.
+_AMT_PREFIX = r"(?:\s*[:>=~\-–]\s*|\s+)*(?:(?:Rs\.?|INR|USD|EUR|GBP|ZAR|CAD|AUD|SGD|NZD|AED|SAR|MYR|JPY|CHF|RM|[₹$£€¥R])\s*)?"
 _AMT_NUM = r"(?<![\d.,])(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)(?![\d,])"
 _PCT_OPT = r"(?:\s*\(?\s*\d+(?:\.\d+)?\s*%\s*\)?)?"
 
@@ -558,6 +560,15 @@ def extract_pan(sorted_lines: List[str], flat: str, numbers: List[float]) -> Opt
     return match.group(1) if match else None
 
 
+_HEADER_WORDS = re.compile(
+    r"\b(?:DESCRIPTION|QTY|QUANTITY|UNIT\s*PRICE|PRICE|RATE|ITEM|PARTICULARS|HSN|SAC|UOM)\b", re.I)
+
+
+def _is_table_header(line: str) -> bool:
+    """True for an item-table column header: several header words and no amounts."""
+    return len(_HEADER_WORDS.findall(line)) >= 2 and not re.search(r"\d+\.\d{2}", line)
+
+
 def _extract_amount_match(
     patterns: List[re.Pattern],
     sorted_lines: List[str],
@@ -584,6 +595,10 @@ def _extract_amount_match(
                 return val
         if allow_wrapped:
             for i in range(len(sorted_lines) - 2, -1, -1):
+                # An item-table header ("DESCRIPTION QTY UNIT PRICE TOTAL") joined with
+                # the first item row would read that row's quantity as the total.
+                if _is_table_header(sorted_lines[i]):
+                    continue
                 nxt = sorted_lines[i + 1].lstrip()
                 if re.match(
                     r"^(?:(?:Rs\.?|INR|USD|EUR|GBP|ZAR|CAD|AUD|SGD|NZD|AED|SAR|MYR|JPY|CHF|RM|[₹$£€¥R])\s*\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*\.\d{1,2})(?:\s|$)",
@@ -682,6 +697,15 @@ def _reconcile_amounts(result: dict, numbers: List[float], sorted_lines: List[st
         """The printed number closest to value (bills round the grand total), if any."""
         close = [n for n in tokens if abs(n - value) <= 1.0]
         return min(close, key=lambda n: abs(n - value)) if close else None
+
+    # A total below "subtotal - discount" is a misread (e.g. a quantity). If the
+    # figure the other amounts add up to is printed on the bill, use that instead.
+    if sub and grand < sub - discount - 0.01:
+        found = printed(sub - discount + (tax or 0.0) + shipping)
+        if found is None and discount:
+            found = printed(sub + (tax or 0.0) + shipping)
+        if found is not None:
+            result["grand_total"] = grand = round(found, 2)
 
     if agrees(sub, tax):
         return

@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="app.css">
+<style>
+.strip { display: flex; gap: 10px; padding: 12px 18px; border-bottom: 1px solid #e2e8f0; background: #f8fafc; align-items: center; }
+.thumb.cur { border-color: #1F4E79; box-shadow: 0 0 0 3px #bfd7ee; }
+.top { display: flex; align-items: center; gap: 8px; padding: 9px 18px; border-bottom: 1px solid #e2e8f0; }
+.body { flex: 1; display: grid; grid-template-columns: 1.2fr 1fr; min-height: 0; }
+.img { background: #334155; display: grid; place-items: center; position: relative; }
+.paper { width: 400px; height: 520px; background: #fff; border-radius: 4px; padding: 22px; font-size: 10px; color: #334155; box-shadow: 0 10px 30px rgba(0,0,0,.4); position: relative; }
+.paper .g { background: #15803d; color: #fff; padding: 10px; font-weight: 800; font-size: 14px; display: flex; justify-content: space-between; margin: -22px -22px 14px; }
+.paper .ln { height: 6px; background: #e2e8f0; margin: 6px 0; border-radius: 2px; }
+.hl { position: absolute; border: 2.5px solid #ef4444; background: rgba(239,68,68,.12); border-radius: 4px; }
+.hl.ok { border-color: #22c55e; background: rgba(34,197,94,.1); }
+.fields { padding: 12px 20px; overflow: hidden; display: flex; flex-direction: column; gap: 7px; }
+.issue { border: 1px solid #fcd34d; background: #fffbeb; color: #92400e; border-radius: 10px; padding: 8px 11px; font-size: 12px; }
+.f { display: grid; grid-template-columns: 96px 1fr auto; align-items: center; gap: 10px; border: 1px solid #e2e8f0; border-radius: 9px; padding: 7px 11px; }
+.f label { font-size: 10.5px; font-weight: 700; color: #64748b; letter-spacing: .06em; text-transform: uppercase; }
+.f .v { font-size: 14px; font-weight: 600; }
+.f.low { border-color: #fca5a5; background: #fef2f2; } .f.mid { border-color: #fcd34d; background: #fffbeb; }
+.f .hint { font-size: 10.5px; color: #64748b; font-weight: 400; display: block; }
+.cf { font-size: 10px; font-weight: 700; border-radius: 4px; padding: 2px 6px; }
+.lo { background: #fee2e2; color: #b91c1c; } .md { background: #fef3c7; color: #92400e; } .hi { color: #059669; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.two .f { grid-template-columns: 70px 1fr auto; }
+.f .v { white-space: nowrap; }
+.bar2 { border-top: 1px solid #e2e8f0; padding: 10px 20px; display: flex; gap: 8px; align-items: center; background: #fff; }
+kbd { font-family: inherit; font-size: 10.5px; border: 1px solid #cbd5e1; border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; background: #f8fafc; color: #334155; }
+.sum { font-size: 12px; background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; border-radius: 9px; padding: 7px 11px; }
+</style></head>
+<body data-on="inbox">
+<div class="app"><aside class="side"></aside>
+<main class="main" style="position:relative"><div class="panel">
+  <div class="strip">
+    <span class="muted" style="font-size:11.5px;width:88px">Dec 2026 ·<br>Hostel 4<br><b style="color:#1F4E79">6 of 9</b></span>
+    <div class="thumb"><span class="st" style="background:#059669">✓</span><span class="tag">#15</span></div>
+    <div class="thumb"><span class="st" style="background:#059669">✓</span><span class="tag">#17</span></div>
+    <div class="thumb"><span class="st" style="background:#f59e0b">!</span><span class="tag">#16</span></div>
+    <div class="thumb"><span class="st" style="background:#059669">✓</span><span class="tag">#19</span></div>
+    <div class="thumb"><span class="st" style="background:#dc2626">⛔</span><span class="tag">#14</span></div>
+    <div class="thumb cur"><span class="st" style="background:#f59e0b">!</span><span class="tag">#18</span></div>
+    <div class="thumb" style="opacity:.75"><span class="spin"></span><span class="tag">reading</span></div>
+    <div class="thumb" style="opacity:.75"><span class="spin"></span><span class="tag">reading</span></div>
+    <div class="thumb" style="opacity:.55"><span class="tag">waiting</span></div>
+    <span style="margin-left:auto" class="btn">＋ Add bills to this batch</span>
+  </div>
+  <div class="top">
+    <span class="btn sm">‹ Prev</span><span class="btn sm">Next ›</span>
+    <b style="margin-left:6px">Receipt #18</b><span class="pill p-amber">Needs review</span><span class="pill p-sky">USD</span>
+    <span class="muted" style="font-size:12px;margin-left:4px">from green-white-invoice.jpg · watch folder</span>
+    <span style="margin-left:auto" class="btn sm">↻ Re-read OCR</span><span class="btn sm">🕑 History 2</span><span class="btn sm">⋯</span>
+  </div>
+  <div class="body">
+    <div class="img">
+      <div class="paper"><div class="g"><span>LOGO</span><span>INVOICE #76543</span></div>
+        <div style="text-align:right;font-weight:700">DATE 8/8/24</div>
+        <div class="ln" style="width:60%"></div><div class="ln" style="width:45%"></div><div class="ln" style="width:52%"></div>
+        <div style="margin-top:16px;border:1px solid #15803d;height:120px"></div>
+        <div style="margin-top:12px;text-align:right;line-height:1.9">SUBTOTAL $ 18.00<br>DISCOUNT $ 2.00<br>TOTAL TAX $ 1.28<br>SHIPPING $ 2.99<br><b style="background:#15803d;color:#fff;padding:2px 6px">BALANCE DUE $ 20.27</b></div>
+        <div class="hl" style="right:14px;top:326px;width:150px;height:24px"></div>
+        <div class="hl" style="right:14px;top:288px;width:116px;height:20px"></div>
+        <div class="hl ok" style="right:14px;top:50px;width:90px;height:20px"></div>
+      </div>
+      <div style="position:absolute;top:10px;right:10px;display:flex;gap:6px"><span class="btn sm">＋</span><span class="btn sm">－</span><span class="btn sm">⟲</span></div>
+    </div>
+    <div class="fields">
+      <div class="issue">⚠ <b>Check the total.</b> Subtotal 18.00 − discount 2.00 + tax 1.28 + shipping 2.99 = <b>$ 20.27</b>. OCR is unsure about Total and Tax.</div>
+      <div class="f"><label>Vendor</label><div class="v">COMPANY NAME<span class="hint">Vendor default: category “Office supplies”</span></div><span class="cf hi">✓</span></div>
+      <div class="two">
+        <div class="f"><label>Bill no.</label><div class="v">76543</div><span class="cf hi">✓</span></div>
+        <div class="f"><label>Date</label><div class="v">08-08-2024<span class="hint">read “8/8/24”</span></div><span class="cf hi">✓</span></div>
+      </div>
+      <div class="two">
+        <div class="f"><label>Currency</label><div class="v">USD $</div><span></span></div>
+        <div class="f"><label>Category</label><div class="v">Office</div><span></span></div>
+      </div>
+      <div class="two">
+        <div class="f"><label>Subtotal</label><div class="v num">$ 18.00</div><span class="cf hi">✓</span></div>
+        <div class="f mid"><label>Tax</label><div class="v num">$ 1.28</div><span class="cf md">50%</span></div>
+      </div>
+      <div class="f low"><label>Total</label><div class="v num">$ 20.27<span class="hint">≈ ₹ 1,712 at 84.45 (08-08-2024)</span></div><span class="cf lo">50% sure</span></div>
+      <div class="sum">✓ Adds up: 18.00 − 2.00 + 1.28 + 2.99 = 20.27</div>
+      <div class="f"><label>Remarks</label><div class="v muted" style="font-weight:400;font-style:italic">Add a note…</div><span></span></div>
+    </div>
+  </div>
+  <div class="bar2">
+    <span class="btn ok">✓ Approve &amp; next <kbd style="margin-left:4px;background:#047857;color:#fff;border-color:#065f46">Enter</kbd></span>
+    <span class="btn">Save draft <kbd>Ctrl S</kbd></span>
+    <span class="btn">Skip <kbd>→</kbd></span>
+    <span style="margin-left:auto" class="muted" style="font-size:12px">Auditor: <span class="btn sm">🔒 Lock</span></span>
+    <span class="btn sm" style="color:#b91c1c">🗑 Delete</span>
+  </div>
+</div>
+<div class="dot" style="left:594px;top:18px">1</div>
+<div class="dot" style="left:392px;top:522px">2</div>
+<div class="dot" style="left:664px;top:168px">3</div>
+<div class="dot" style="left:1160px;top:414px">4</div>
+<div class="dot" style="left:20px;top:830px">5</div>
+<div class="notes" style="left:688px;right:30px;top:640px;grid-template-columns:1fr 1fr;gap:8px"><div class="note"><span class="nk">1</span><b>Queued bills show in the strip</b> with a spinner, and become editable the moment they’re read.</div><div class="note"><span class="nk">2</span><b>Click a field → its spot lights up on the bill</b>. Red = unsure, green = confident.</div><div class="note"><span class="nk">3</span><b>One editor</b> for Inbox, Receipts, Batches and Queue. Replaces both Stage &amp; Review and the old Receipt page.</div><div class="note"><span class="nk">4</span><b>Foreign-currency bills</b> show the ₹ value at that day’s rate, so the Dashboard can add them up honestly.</div><div class="note"><span class="nk">5</span><b>Keyboard flow</b>: check, press Enter, next bill — no mouse.</div></div>
+</main></div>
+<script src="side.js"></script>
+</body></html>
