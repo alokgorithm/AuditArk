@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   useReceipt, useReceiptEdits, useUpdateReceipt, useUpdateStatus,
   useReceipts, useDeleteReceipt, useDeleteReceiptImage,
@@ -17,7 +17,7 @@ import AccuracyPill from '../components/AccuracyPill';
 import IssueList, { ConfidenceTag } from '../components/IssueBadges';
 import { confidenceClass } from '../utils/confidence';
 import { can, useCurrentUser } from '../hooks/useAuth';
-import { useAuditEvents, useValidationRules } from '../hooks/useReview';
+import { useAuditEvents, useReviewQueue, useValidationRules } from '../hooks/useReview';
 import { describeAuditEvent as describeEvent } from '../utils/auditEvents';
 import { useToast } from '../hooks/useToast';
 import { errorMessage } from '../api/client';
@@ -271,12 +271,21 @@ export default function ReceiptDetail() {
     setDirty(false);
   }, [receipt, FIELDS]);
 
-  // Navigation
-  const currentIdx = batchReceipts.findIndex(r => r.id === receiptId);
-  const prevId = currentIdx > 0 ? batchReceipts[currentIdx - 1].id : null;
-  const nextId = currentIdx < batchReceipts.length - 1 ? batchReceipts[currentIdx + 1].id : null;
+  // Navigation: through the batch, or — opened from Inbox → Needs review —
+  // through the review list in its priority order.
+  const [searchParams] = useSearchParams();
+  const fromReview = searchParams.get('from') === 'review';
+  const { data: reviewData } = useReviewQueue();
+  const navIds = fromReview ? (reviewData?.receipts ?? []).map(r => r.id) : batchReceipts.map(r => r.id);
+  const currentIdx = navIds.indexOf(receiptId ?? -1);
+  const prevId = currentIdx > 0 ? navIds[currentIdx - 1] : null;
+  // A reviewed bill leaves the review list; carry on from its first entry.
+  const nextId = currentIdx >= 0
+    ? (currentIdx < navIds.length - 1 ? navIds[currentIdx + 1] : null)
+    : (fromReview ? navIds.find(i => i !== receiptId) ?? null : null);
 
-  const goTo = useCallback((rid: number) => navigate(`/receipts/${rid}`, { replace: true }), [navigate]);
+  const goTo = useCallback((rid: number) => navigate(`/receipts/${rid}${fromReview ? '?from=review' : ''}`, { replace: true }),
+    [navigate, fromReview]);
 
   const handleFieldChange = useCallback((key: string, val: string) => {
     setFormValues(prev => ({ ...prev, [key]: val }));
@@ -330,19 +339,22 @@ export default function ReceiptDetail() {
   const handleSaveAndNext = useCallback(() => {
     handleSave();
     if (nextId) setTimeout(() => goTo(nextId), 150);
-  }, [handleSave, nextId, goTo]);
+    else if (fromReview) setTimeout(() => navigate('/inbox?tab=review'), 150);
+  }, [handleSave, nextId, goTo, fromReview, navigate]);
 
   // Keyboard nav
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      // Work from inside a field too: same keys as the drafts screen.
+      if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); handleSaveAndNext(); return; }
+      if (e.ctrlKey && e.key === 's') { e.preventDefault(); handleSave(); return; }
       if ((e.target as HTMLElement).tagName === 'INPUT') return;
       if (e.key === 'ArrowLeft' && prevId) goTo(prevId);
       if (e.key === 'ArrowRight' && nextId) goTo(nextId);
-      if (e.ctrlKey && e.key === 's') { e.preventDefault(); handleSave(); }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [prevId, nextId, goTo, handleSave]);
+  }, [prevId, nextId, goTo, handleSave, handleSaveAndNext]);
 
   const handleDelete = () => {
     if (!receiptId) return;
@@ -430,7 +442,9 @@ export default function ReceiptDetail() {
           </button>
           <span className="text-sm text-slate-500 ml-2">
             Receipt <strong>#{receipt.id}</strong>
-            {batchReceipts.length > 0 && <> ({currentIdx + 1}/{batchReceipts.length})</>}
+            {fromReview
+              ? <> · <span className="text-amber-700 font-medium">{navIds.length} left to review</span></>
+              : batchReceipts.length > 0 && <> ({currentIdx + 1}/{batchReceipts.length})</>}
           </span>
           {receipt.status && (
             <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ml-2 ${
@@ -589,12 +603,12 @@ export default function ReceiptDetail() {
               </button>
               <button
                 onClick={handleSaveAndNext}
-                disabled={updateReceipt.isPending || !nextId || readOnly}
+                disabled={updateReceipt.isPending || (!nextId && !fromReview) || readOnly}
                 className="flex items-center gap-1.5 px-4 py-2 text-sm font-medium bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 disabled:opacity-50 transition-colors"
               >
-                <Save size={14} />
-                Save & Next
-                <ChevronRight size={14} />
+                <CheckCircle2 size={14} />
+                {can.review(role) ? 'Approve & next' : 'Save & next'}
+                <kbd className="rounded bg-emerald-800/60 px-1.5 text-[10px] font-medium">Ctrl ↵</kbd>
               </button>
             </div>
             {dirty && <span className="text-[10px] font-medium text-amber-600">Unsaved changes</span>}

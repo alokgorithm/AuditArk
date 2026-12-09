@@ -147,7 +147,7 @@ function ReviewCard({ r, threshold, selected, onToggle }: { r: ReviewItem; thres
       {can.review(role) && (
         <input type="checkbox" checked={selected} onChange={onToggle} className="mt-1 w-4 h-4 shrink-0" aria-label={`Select receipt ${r.id}`} />
       )}
-      <Link to={`/receipts/${r.id}`} className="w-24 h-28 shrink-0 rounded-lg bg-slate-100 overflow-hidden flex items-center justify-center">
+      <Link to={`/receipts/${r.id}?from=review`} className="w-24 h-28 shrink-0 rounded-lg bg-slate-100 overflow-hidden flex items-center justify-center">
         {r.image_path
           ? <img src={withToken(`${API_BASE}/data/${r.image_path}`)} alt="" className="w-full h-full object-cover" loading="lazy" />
           : <ImageOff className="w-6 h-6 text-slate-300" />}
@@ -172,7 +172,7 @@ function ReviewCard({ r, threshold, selected, onToggle }: { r: ReviewItem; thres
         <IssueList issues={r.issues} compact />
       </div>
       <div className="flex flex-col gap-1.5 shrink-0">
-        <Link to={`/receipts/${r.id}`} className="px-3 py-1.5 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-50 flex items-center gap-1.5">
+        <Link to={`/receipts/${r.id}?from=review`} className="px-3 py-1.5 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-50 flex items-center gap-1.5">
           <Eye className="w-3.5 h-3.5" />Open
         </Link>
         {can.review(role) && (

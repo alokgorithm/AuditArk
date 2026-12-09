@@ -86,7 +86,7 @@ def _auto_backup():
 
 app = FastAPI(
     title="AuditArk",
-    version="2.2.0",
+    version="2.3.0",
     description="Offline Financial Data & Reporting Engine",
     lifespan=lifespan,
 )
@@ -216,7 +216,7 @@ def health_check(request: Request):
     token_valid = hmac.compare_digest(supplied.encode(), API_TOKEN.encode()) if auth_required else True
     return {
         "status": "ok" if db_ok else "error",
-        "version": "2.2.0",
+        "version": "2.3.0",
         "db_ready": db_ok,
         "db_error": db_error,
         "auth_required": auth_required,

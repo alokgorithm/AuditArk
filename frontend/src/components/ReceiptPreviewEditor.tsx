@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { ConfidenceTag } from './IssueBadges';
 import { confidenceClass } from '../utils/confidence';
 import { useValidationRules } from '../hooks/useReview';
-import { ChevronRight, FileText, Hash, ImageOff, ZoomIn, ZoomOut, RotateCcw, Loader2, Save } from 'lucide-react';
+import { FileText, Hash, ImageOff, ZoomIn, ZoomOut, RotateCcw, Loader2, Save } from 'lucide-react';
 import type { ReceiptFile } from '../hooks/useFileUpload';
 import type { ReceiptData } from './PushBatchButton';
 import { useCreateVendor, useVendors } from '../hooks/useVendors';
@@ -299,6 +299,29 @@ const ReceiptPreviewEditor = ({ files, activeIndex, setActiveIndex, receiptDataM
     setActiveIndex(nextIndex);
   };
 
+  // The one "done with this bill" action, same as on a saved receipt.
+  const approveAndNext = () => {
+    if (!activeFile) return;
+    onDraftChange(activeFile.id, receiptData);
+    onApproveReceipt?.(activeFile.id);
+    if (activeIndex < files.length - 1) {
+      goToIndex(activeIndex + 1);
+      addToast('Approved — next draft', 'success', 1500);
+    } else {
+      addToast('Approved. That was the last draft — push the approved ones when ready.', 'success', 2500);
+    }
+  };
+  const approveRef = useRef(approveAndNext);
+  useEffect(() => { approveRef.current = approveAndNext; });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); approveRef.current(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+
   // Direct update — no cascading effects
   const updateField = (field: keyof ReceiptData, value: string) => {
     if (!activeFile) return;
@@ -579,20 +602,12 @@ const ReceiptPreviewEditor = ({ files, activeIndex, setActiveIndex, receiptDataM
                 
                 <button
                   type="button"
-                  onClick={() => {
-                    onDraftChange(activeFile.id, receiptData);
-                    onApproveReceipt?.(activeFile.id);
-                    
-                    if (activeIndex < files.length - 1) {
-                      goToIndex(activeIndex + 1);
-                      addToast('Saved, approved, moved to next.', 'success', 1500);
-                    } else {
-                      addToast('Saved and approved. You reached the end.', 'success', 1500);
-                    }
-                  }}
-                  className="flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white shadow-sm transition-all hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-300"
+                  onClick={approveAndNext}
+                  title="Approve this draft and open the next one (Ctrl+Enter)"
+                  className="flex items-center gap-2 rounded-lg bg-emerald-600 px-5 py-2 text-sm font-semibold text-white shadow-sm transition-all hover:bg-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-300"
                 >
-                  Save &amp; Next <ChevronRight size={16} className="-mr-1" />
+                  Approve &amp; next
+                  <kbd className="rounded bg-emerald-800/60 px-1.5 text-[10px] font-medium">Ctrl ↵</kbd>
                 </button>
               </div>
             </div>
